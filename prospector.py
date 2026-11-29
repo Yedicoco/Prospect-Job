@@ -289,7 +289,7 @@ def configure(factory):
 
 
 # ---------------------------------------------------------------------------
-# Connecteurs : uniquement des demandes entrantes pour les particuliers
+# Connecteurs : demandes entrantes + veille des demandes B2C publiques
 # ---------------------------------------------------------------------------
 def _url_publique_sure(url):
     """Garde-fou anti-SSRF : URL http(s) publique, sans identifiants, port standard."""
@@ -486,6 +486,18 @@ REQUETES_WEB_DEFAUT = (
     "agence immobiliere gestion locative Casablanca Maroc contact",
     "entreprise nettoyage Casablanca Maroc contact",
     "gestionnaire residence conciergerie Maroc contact",
+    "cherche femme de menage Casablanca Maroc site:facebook.com",
+    "cherche nounou garde enfants Casablanca Maroc site:facebook.com",
+    "cherche aide domicile Casablanca Maroc site:facebook.com",
+    "cherche cuisiniere Casablanca Maroc site:facebook.com",
+    "cherche femme de menage Rabat Maroc site:facebook.com",
+    "cherche nounou Rabat Maroc site:facebook.com",
+    "cherche femme de menage Marrakech Maroc site:facebook.com",
+    "cherche aide domicile Marrakech Maroc site:facebook.com",
+    "cherche femme de menage Tanger Maroc site:facebook.com",
+    "cherche aide domicile Agadir Maroc site:facebook.com",
+    "cherche femme de menage Maroc site:instagram.com",
+    "cherche nounou Maroc site:instagram.com",
 )
 
 
