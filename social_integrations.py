@@ -271,7 +271,7 @@ class SocialRateLimitManager:
                     updated_at=excluded.updated_at
             """, (
                 group, key, remaining, reset_at,
-                None if ok else retry_at,
+                retry_at if (not ok or (usage is not None and usage >= 95)) else None,
                 0 if ok else 1,
                 int(status), str(error)[:500], _iso(current),
             ))
@@ -359,6 +359,9 @@ def integration_readiness(environ: Mapping[str, str] | None = None) -> dict[str,
     result = {}
     for provider, keys in specs.items():
         missing = [key for key in keys if not str(env.get(key, "")).strip()]
+        approval_key = keys[-1]
+        if str(env.get(approval_key, "")).strip() != "1":
+            missing.append(approval_key + " (approval explicite = 1)")
         result[provider] = {
             "configured": not missing,
             "missing": missing,
