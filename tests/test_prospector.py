@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -262,18 +262,32 @@ class ProspectorTests(unittest.TestCase):
 
     # -- Planification ---------------------------------------------------
     def test_scheduler_idempotent(self):
+        maintenant = datetime(2026, 11, 29, 8, 0, tzinfo=v.ZONE)
         with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "0"}):
-            r1 = prospector.scheduler_tick(self.con)
-            r2 = prospector.scheduler_tick(self.con)
+            r1 = prospector.scheduler_tick(self.con, maintenant)
+            r2 = prospector.scheduler_tick(self.con, maintenant)
         self.assertIsNotNone(r1)
         self.assertIsNone(r2)
         self.assertEqual(self.con.execute(
             "SELECT COUNT(*) FROM audit_log WHERE action='prospector_cycle'").fetchone()[0], 1)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 1)
 
-    def test_scheduler_avant_l_heure(self):
+    def test_scheduler_relance_apres_cinq_heures_pas_avant(self):
+        debut = datetime(2026, 11, 29, 8, 0, tzinfo=v.ZONE)
+        with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "0", "YALLAH_RESEARCH_INTERVAL_HOURS": "5"}):
+            prospector.scheduler_tick(self.con, debut)
+            trop_tot = prospector.scheduler_tick(self.con, debut + timedelta(hours=4, minutes=59))
+            du = prospector.scheduler_tick(self.con, debut + timedelta(hours=5))
+        self.assertIsNone(trop_tot)
+        self.assertIsNotNone(du)
+        self.assertEqual(self.con.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action='prospector_cycle'").fetchone()[0], 2)
+
+    def test_scheduler_avant_heure_digest_lance_cycle_sans_digest(self):
+        maintenant = datetime(2026, 11, 29, 7, 0, tzinfo=v.ZONE)
         with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "23"}):
-            self.assertIsNone(prospector.scheduler_tick(self.con))
+            self.assertIsNotNone(prospector.scheduler_tick(self.con, maintenant))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 0)
 
     # -- Auto-pilot ------------------------------------------------------
     def test_autopilot_desactive_par_defaut_et_preuve_requise(self):
