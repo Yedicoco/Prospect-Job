@@ -326,70 +326,76 @@ class ProspectorTests(unittest.TestCase):
         finally:
             prospector._fetcher = None
 
-    def test_recherche_web_plafond_journalier_partage(self):
-        reponse = json.dumps({"results": [
-            {"nom": "Hotel Quota", "segment": "hotel", "ville": "Casablanca",
-             "url_source": "https://quota.example.com", "extrait": "établissement hôtelier"},
-            {"nom": "Hotel Quota 2", "segment": "hotel", "ville": "Casablanca",
-             "url_source": "https://quota2.example.com", "extrait": "établissement hôtelier"},
-        ]})
-        ancien_fetcher = prospector._fetcher
-        prospector._fetcher = lambda _url: reponse
-        try:
-            with patch.dict(os.environ, {
-                "YALLAH_RESEARCH_ENABLED": "1",
-                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
-                "YALLAH_RESEARCH_MAX_PER_DAY": "1",
-            }):
-                bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
-                suivants, meta_suivants = prospector.collecter_web(["hotel"], con=self.con)
-        finally:
-            prospector._fetcher = ancien_fetcher
+    def test_recherche_tavily_groq_et_plafond_journalier(self):
+        appels = []
+        def fake_post(url, payload, api_key, timeout=25):
+            appels.append((url, payload))
+            if "tavily.com" in url:
+                return {"results": [{
+                    "title": "Hôtel Atlas Casablanca",
+                    "url": "https://atlas.example.ma/contact",
+                    "content": "Hôtel de 80 chambres à Casablanca avec restaurant et service d'hébergement."
+                }]}
+            return {"choices": [{"message": {"content": json.dumps({"items": [{
+                "id": 0, "qualifie": True, "nom": "Hôtel Atlas Casablanca",
+                "segment": "hotel", "ville": "Casablanca",
+                "besoin_probable": ["PRP"], "signaux": "Hôtel de 80 chambres avec restaurant"
+            }]})}}]}
+        with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
+            "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
+            "GROQ_API_KEY": "test-groq", "YALLAH_RESEARCH_MAX_PER_DAY": "1"
+        }):
+            bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
+            suivants, meta_suivants = prospector.collecter_web(["hotel"], con=self.con)
         self.assertEqual(len(bruts), 1)
+        self.assertEqual(bruts[0]["nom"], "Hôtel Atlas Casablanca")
+        self.assertEqual(bruts[0]["source_url"], "https://atlas.example.ma/contact")
+        self.assertEqual(bruts[0]["email"], "")
+        self.assertEqual(bruts[0]["tel"], "")
+        self.assertEqual(meta["fournisseurs"], ["Tavily", "Groq"])
         self.assertEqual(meta["utilises_aujourdhui"], 1)
         self.assertEqual(suivants, [])
         self.assertEqual(meta_suivants["etat"], "plafond_journalier_atteint")
+        self.assertEqual(sum("tavily.com" in a[0] for a in appels), 1)
+        self.assertEqual(sum("groq.com" in a[0] for a in appels), 1)
 
     def test_recherche_web_fait_tourner_les_requetes(self):
-        urls = []
-        ancien_fetcher = prospector._fetcher
-        prospector._fetcher = lambda url: (urls.append(url) or json.dumps({"results": []}))
-        try:
-            with patch.dict(os.environ, {
-                "YALLAH_RESEARCH_ENABLED": "1",
-                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
-                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "1",
-            }):
-                prospector.collecter_web(con=self.con)
-                prospector.collecter_web(con=self.con)
-        finally:
-            prospector._fetcher = ancien_fetcher
-        self.assertEqual(len(urls), 2)
-        self.assertNotEqual(urls[0], urls[1])
+        requetes = []
+        def fake_post(url, payload, api_key, timeout=25):
+            if "tavily.com" in url:
+                requetes.append(payload["query"])
+                return {"results": []}
+            raise AssertionError("Groq ne doit pas être appelé sans résultat Tavily")
+        with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
+            "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
+            "GROQ_API_KEY": "test-groq", "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "1"
+        }):
+            prospector.collecter_web(con=self.con)
+            prospector.collecter_web(con=self.con)
+        self.assertEqual(len(requetes), 2)
+        self.assertNotEqual(requetes[0], requetes[1])
 
-    def test_recherche_web_repartit_le_budget_entre_les_requetes(self):
-        urls = []
-        reponse = json.dumps({"results": [
-            {"nom": f"Hotel Resultat {i}", "segment": "hotel", "ville": "Casablanca",
-             "url_source": f"https://hotel{i}.example.com", "extrait": "hôtel"}
-            for i in range(25)
-        ]})
-        ancien_fetcher = prospector._fetcher
-        prospector._fetcher = lambda url: (urls.append(url) or reponse)
-        try:
-            with patch.dict(os.environ, {
-                "YALLAH_RESEARCH_ENABLED": "1",
-                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
-                "YALLAH_RESEARCH_MAX_PER_DAY": "50",
-                "YALLAH_RESEARCH_INTERVAL_HOURS": "5",
-                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "5",
-            }):
-                _bruts, meta = prospector.collecter_web(con=self.con)
-        finally:
-            prospector._fetcher = ancien_fetcher
-        self.assertEqual(len(urls), 5)
-        self.assertEqual(meta["examines"], 10)
-        self.assertEqual(meta["budget_cycle"], 10)
+    def test_collecter_web_exclut_segments_non_pro_et_reseaux_sociaux(self):
+        def fake_post(url, payload, api_key, timeout=25):
+            if "tavily.com" in url:
+                return {"results": [
+                    {"title": "Hôtel Riad", "url": "https://riad.example.ma", "content": "Hôtel et restaurant à Casablanca"},
+                    {"title": "Famille Zineb", "url": "https://famille.example.ma", "content": "Recherche une femme de ménage"},
+                    {"title": "Page LinkedIn", "url": "https://linkedin.com/company/riad", "content": "Hôtel"},
+                ]}
+            return {"choices": [{"message": {"content": json.dumps({"items": [
+                {"id": 0, "qualifie": True, "nom": "Hôtel Riad", "segment": "hotel",
+                 "ville": "Casablanca", "besoin_probable": ["PRP"], "signaux": "Hôtel et restaurant"},
+                {"id": 1, "qualifie": True, "nom": "Famille Zineb", "segment": "famille",
+                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "particulier"},
+            ]})}}]}
+        with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
+            "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
+            "GROQ_API_KEY": "test-groq"
+        }):
+            bruts, meta = prospector.collecter_web(["hotel"])
+        self.assertEqual([b["nom"] for b in bruts], ["Hôtel Riad"])
+        self.assertEqual(meta["resultats_tavily"], 2)
 
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"
@@ -562,23 +568,21 @@ class B2CDemandesTests(unittest.TestCase):
             self.assertEqual(f["consentement"], "accorde", source)
 
     def test_collecter_web_ignore_particuliers(self):
-        reponse = json.dumps({"results": [
-            {"nom": "Famille Zineb", "segment": "famille", "ville": "Casablanca",
-             "url_source": "https://yallah.ma/temoignages", "extrait": "je cherche une femme de ménage"},
-            {"nom": "Hotel Riad", "segment": "hotel", "ville": "Casablanca",
-             "url_source": "https://riad.ma", "extrait": "restaurant"}]})
-        ancien_fetcher, ancien_env = prospector._fetcher, dict(os.environ)
-        try:
-            os.environ["YALLAH_RESEARCH_ENABLED"] = "1"
-            os.environ["YALLAH_RESEARCH_API_URL"] = "https://api.example.com/search?q={q}"
-            prospector._fetcher = lambda url: reponse
-            bruts, meta = prospector.collecter_web(["menage"])
-        finally:
-            prospector._fetcher = ancien_fetcher
-            os.environ.clear()
-            os.environ.update(ancien_env)
-        self.assertEqual([b["nom"] for b in bruts], ["Hotel Riad"])
-        self.assertEqual(meta.get("particuliers_ecartes"), 1)
+        # Le moteur ne stocke qu'un établissement professionnel qualifié par Groq.
+        def fake_post(url, payload, api_key, timeout=25):
+            if "tavily.com" in url:
+                return {"results": [{"title": "Famille Exemple", "url": "https://famille.example.ma",
+                                     "content": "Recherche une aide ménagère"}]}
+            return {"choices": [{"message": {"content": json.dumps({"items": [
+                {"id": 0, "qualifie": True, "nom": "Famille Exemple", "segment": "famille",
+                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "particulier"}
+            ]})}}]}
+        with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
+            "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
+            "GROQ_API_KEY": "test-groq"
+        }):
+            bruts, _meta = prospector.collecter_web(["menage"])
+        self.assertEqual(bruts, [])
 
     def test_collecter_csv_rejette_lignes_famille(self):
         import csv
