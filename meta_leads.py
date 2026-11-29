@@ -17,6 +17,13 @@ import yallah_autonome as autonome
 GRAPH_HOST = "https://graph.facebook.com"
 
 
+class MetaAPIError(RuntimeError):
+    def __init__(self, status: int, headers=None):
+        self.status = int(status)
+        self.headers = dict(headers or {})
+        super().__init__(f"Meta Graph API HTTP {self.status}")
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -102,7 +109,7 @@ def map_lead(lead: dict) -> dict:
         "consentement_recontact": consent_recontact,
         "consentement_whatsapp": consent_whatsapp,
         "canal_prefere": "whatsapp" if consent_whatsapp else ("email" if email else "appel"),
-        "langue_preferee": "fr",
+        "langue_preferee": (lambda raw: "darija" if raw in ("darija", "ary") else ("arabe" if raw in ("ar", "arabic", "العربية") else "fr"))(first("language", "preferred_language", "langue").casefold()),
         "meta_lead_id": str(lead.get("id") or ""),
         "meta_form_id": str(lead.get("form_id") or ""),
         "meta_ad_id": str(lead.get("ad_id") or ""),
@@ -123,7 +130,7 @@ def fetch_lead(leadgen_id: str, *, token: str, version: str, opener=urlopen) -> 
             raw = response.read(250000)
     except HTTPError as exc:
         # Ne jamais propager l'URL de la requête ni le jeton dans les journaux.
-        raise RuntimeError(f"Meta Graph API HTTP {exc.code}") from None
+        raise MetaAPIError(exc.code, getattr(exc, "headers", {})) from None
     except (URLError, TimeoutError, OSError):
         raise RuntimeError("Meta Graph API temporairement inaccessible") from None
     if status < 200 or status >= 300:
@@ -230,9 +237,17 @@ def process_pending(factory, rate_limits, *, limit=10, fetcher=fetch_lead, clock
                 )
             processed += 1
         except Exception as exc:
+            if isinstance(exc, MetaAPIError):
+                quota = rate_limits.record_response("meta", page_id, exc.status, exc.headers, error=str(exc), now=clock())
+            else:
+                quota = {}
             reason = str(exc)[:300] if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__
             attempts = int(row["attempts"]) + 1
             retry_at = float(clock()) + min(6 * 3600, 60 * (2 ** min(attempts - 1, 8)))
+            if quota.get("blocked_until"):
+                retry_at = max(retry_at, datetime.fromisoformat(quota["blocked_until"]).timestamp())
+            elif getattr(exc, "retry_at", None):
+                retry_at = max(retry_at, float(exc.retry_at))
             with factory() as con:
                 con.execute(
                     "UPDATE meta_lead_queue SET status=?,attempts=?,next_attempt=?,last_error=?,updated_at=? WHERE leadgen_id=?",
