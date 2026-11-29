@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -262,18 +262,32 @@ class ProspectorTests(unittest.TestCase):
 
     # -- Planification ---------------------------------------------------
     def test_scheduler_idempotent(self):
+        maintenant = datetime(2026, 11, 29, 8, 0, tzinfo=v.ZONE)
         with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "0"}):
-            r1 = prospector.scheduler_tick(self.con)
-            r2 = prospector.scheduler_tick(self.con)
+            r1 = prospector.scheduler_tick(self.con, maintenant)
+            r2 = prospector.scheduler_tick(self.con, maintenant)
         self.assertIsNotNone(r1)
         self.assertIsNone(r2)
         self.assertEqual(self.con.execute(
             "SELECT COUNT(*) FROM audit_log WHERE action='prospector_cycle'").fetchone()[0], 1)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 1)
 
-    def test_scheduler_avant_l_heure(self):
+    def test_scheduler_relance_apres_cinq_heures_pas_avant(self):
+        debut = datetime(2026, 11, 29, 8, 0, tzinfo=v.ZONE)
+        with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "0", "YALLAH_RESEARCH_INTERVAL_HOURS": "5"}):
+            prospector.scheduler_tick(self.con, debut)
+            trop_tot = prospector.scheduler_tick(self.con, debut + timedelta(hours=4, minutes=59))
+            du = prospector.scheduler_tick(self.con, debut + timedelta(hours=5))
+        self.assertIsNone(trop_tot)
+        self.assertIsNotNone(du)
+        self.assertEqual(self.con.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action='prospector_cycle'").fetchone()[0], 2)
+
+    def test_scheduler_avant_heure_digest_lance_cycle_sans_digest(self):
+        maintenant = datetime(2026, 11, 29, 7, 0, tzinfo=v.ZONE)
         with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "23"}):
-            self.assertIsNone(prospector.scheduler_tick(self.con))
+            self.assertIsNotNone(prospector.scheduler_tick(self.con, maintenant))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 0)
 
     # -- Auto-pilot ------------------------------------------------------
     def test_autopilot_desactive_par_defaut_et_preuve_requise(self):
@@ -311,6 +325,71 @@ class ProspectorTests(unittest.TestCase):
             self.assertEqual(info["etat"], "desactive")
         finally:
             prospector._fetcher = None
+
+    def test_recherche_web_plafond_journalier_partage(self):
+        reponse = json.dumps({"results": [
+            {"nom": "Hotel Quota", "segment": "hotel", "ville": "Casablanca",
+             "url_source": "https://quota.example.com", "extrait": "établissement hôtelier"},
+            {"nom": "Hotel Quota 2", "segment": "hotel", "ville": "Casablanca",
+             "url_source": "https://quota2.example.com", "extrait": "établissement hôtelier"},
+        ]})
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda _url: reponse
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_MAX_PER_DAY": "1",
+            }):
+                bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
+                suivants, meta_suivants = prospector.collecter_web(["hotel"], con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(bruts), 1)
+        self.assertEqual(meta["utilises_aujourdhui"], 1)
+        self.assertEqual(suivants, [])
+        self.assertEqual(meta_suivants["etat"], "plafond_journalier_atteint")
+
+    def test_recherche_web_fait_tourner_les_requetes(self):
+        urls = []
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda url: (urls.append(url) or json.dumps({"results": []}))
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "1",
+            }):
+                prospector.collecter_web(con=self.con)
+                prospector.collecter_web(con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(urls), 2)
+        self.assertNotEqual(urls[0], urls[1])
+
+    def test_recherche_web_repartit_le_budget_entre_les_requetes(self):
+        urls = []
+        reponse = json.dumps({"results": [
+            {"nom": f"Hotel Resultat {i}", "segment": "hotel", "ville": "Casablanca",
+             "url_source": f"https://hotel{i}.example.com", "extrait": "hôtel"}
+            for i in range(25)
+        ]})
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda url: (urls.append(url) or reponse)
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_MAX_PER_DAY": "50",
+                "YALLAH_RESEARCH_INTERVAL_HOURS": "5",
+                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "5",
+            }):
+                _bruts, meta = prospector.collecter_web(con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(urls), 5)
+        self.assertEqual(meta["examines"], 10)
+        self.assertEqual(meta["budget_cycle"], 10)
 
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"

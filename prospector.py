@@ -30,7 +30,7 @@ import os
 import re
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus, urlparse
 from urllib.request import Request, urlopen
 
@@ -307,12 +307,14 @@ def _url_publique_sure(url):
         return False
 
 
-def _fetch(url, timeout=15, max_bytes=200_000):
+def _fetch(url, timeout=15, max_bytes=200_000, headers=None):
     if _fetcher is not None:
         return _fetcher(url)
     if not _url_publique_sure(url):
         raise ValueError("URL refusée (garde-fou réseau)")
-    request = Request(url, headers={"User-Agent": "YallahProspector/1.0 (+contact: servicesyallah@gmail.com)"})
+    request_headers = {"User-Agent": "YallahProspector/1.0 (+contact: servicesyallah@gmail.com)"}
+    request_headers.update(headers or {})
+    request = Request(url, headers=request_headers)
     with urlopen(request, timeout=timeout) as response:
         return response.read(max_bytes).decode("utf-8", "replace")
 
@@ -455,48 +457,115 @@ def collecter_csv(chemin):
 
 
 REQUETES_WEB_DEFAUT = (
-    "hotel Casablanca contact",
-    "restaurant Casablanca contact",
-    "traiteur Casablanca contact",
+    "hotel Casablanca Maroc contact recrutement",
+    "riad Casablanca Maroc contact",
+    "restaurant Casablanca Maroc contact recrutement",
+    "traiteur Casablanca Maroc contact",
+    "conciergerie Casablanca Maroc contact",
+    "residence hoteliere Casablanca Maroc contact",
+    "hotel Rabat Maroc contact recrutement",
+    "restaurant Rabat Maroc contact",
+    "traiteur Rabat Maroc contact",
+    "conciergerie Rabat Maroc contact",
+    "hotel Marrakech Maroc contact recrutement",
+    "riad Marrakech Maroc contact",
+    "restaurant Marrakech Maroc contact",
+    "evenementiel Marrakech Maroc contact",
+    "hotel Tanger Maroc contact recrutement",
+    "restaurant Tanger Maroc contact",
+    "hotel Agadir Maroc contact recrutement",
+    "restaurant Agadir Maroc contact",
+    "hotel Fes Maroc contact recrutement",
+    "restaurant Fes Maroc contact",
+    "creche ecole Casablanca Maroc contact",
+    "clinique residence senior Casablanca Maroc contact",
+    "agence immobiliere gestion locative Casablanca Maroc contact",
+    "entreprise nettoyage Casablanca Maroc contact",
+    "gestionnaire residence conciergerie Maroc contact",
 )
 
 
-def collecter_web(requetes=None, max_resultats=25):
-    """API de recherche autorisée — RÉSERVÉE AUX PROFESSIONNELS.
+def collecter_web(requetes=None, max_resultats=25, con=None):
+    """Recherche B2B autorisée, plafonnée par jour et répartie entre villes/segments.
 
     Jamais de collecte de particuliers : toute entrée « famille/particulier »
     est écartée sans être stockée. Aucune requête sans YALLAH_RESEARCH_ENABLED=1.
     Contrat JSON : {"results": [{"nom","segment","ville","zone","site","email",
     "tel","whatsapp","url_source","extrait","besoin_probable","signaux"}]}.
+    Si YALLAH_RESEARCH_API_KEY est défini, il est transmis à l'endpoint configuré
+    sous forme Authorization: Bearer. La clé n'est jamais journalisée.
     """
     if os.getenv("YALLAH_RESEARCH_ENABLED", "") != "1":
         return [], {"connecteur": "recherche_web", "etat": "desactive"}
     base = os.getenv("YALLAH_RESEARCH_API_URL", "").strip()
     if not base:
         return [], {"connecteur": "recherche_web", "etat": "non_configure"}
-    plafond = int(os.getenv("YALLAH_RESEARCH_MAX_PER_DAY", "50") or 50)
-    brut, vus, erreurs, ecartes = [], set(), [], 0
-    for requete in (requetes or REQUETES_WEB_DEFAUT):
-        if len(brut) >= plafond:
+
+    jour = v.today().isoformat()
+    plafond = max(0, int(os.getenv("YALLAH_RESEARCH_MAX_PER_DAY", "50") or 50))
+    budget_key = "prospector_research_budget_" + jour
+    offset_key = "prospector_research_query_offset"
+    used = 0
+    if con is not None:
+        row = con.execute("SELECT value FROM settings WHERE key=?", (budget_key,)).fetchone()
+        try:
+            used = max(0, int(row["value"] if row else 0))
+        except (TypeError, ValueError, KeyError):
+            used = 0
+    restant = max(0, plafond - used)
+    if restant == 0:
+        return [], {"connecteur": "recherche_web", "etat": "plafond_journalier_atteint",
+                    "plafond_journalier": plafond, "utilises_aujourdhui": used}
+    intervalle = max(1, int(os.getenv("YALLAH_RESEARCH_INTERVAL_HOURS", "5") or 5))
+    cycles_par_jour = max(1, (24 + intervalle - 1) // intervalle)
+    budget_cycle = max(1, (plafond + cycles_par_jour - 1) // cycles_par_jour)
+    budget_cycle = min(restant, budget_cycle)
+
+    if requetes is None and con is not None:
+        try:
+            row = con.execute("SELECT value FROM settings WHERE key=?", (offset_key,)).fetchone()
+            offset = int(row["value"] if row else 0) % len(REQUETES_WEB_DEFAUT)
+        except (TypeError, ValueError, KeyError):
+            offset = 0
+        nombre = max(1, min(len(REQUETES_WEB_DEFAUT),
+                            int(os.getenv("YALLAH_RESEARCH_QUERIES_PER_CYCLE", "5") or 5)))
+        requetes_actives = [REQUETES_WEB_DEFAUT[(offset + i) % len(REQUETES_WEB_DEFAUT)]
+                            for i in range(nombre)]
+        prochain_offset = (offset + nombre) % len(REQUETES_WEB_DEFAUT)
+        with con:
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (offset_key, str(prochain_offset)))
+    else:
+        requetes_actives = list(requetes or REQUETES_WEB_DEFAUT)
+
+    brut, vus, erreurs, ecartes, particuliers_ecartes, examines = [], set(), [], 0, 0, 0
+    limite_par_requete = max(1, (budget_cycle + len(requetes_actives) - 1) // len(requetes_actives))
+    api_key = os.getenv("YALLAH_RESEARCH_API_KEY", "").strip()
+    headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+    for requete in requetes_actives:
+        if examines >= budget_cycle:
             break
         url = base.replace("{q}", quote_plus(requete))
         if not _url_publique_sure(url):
             erreurs.append("URL d'API refusée (garde-fou réseau)")
             continue
         try:
-            payload = json.loads(_fetch(url))
+            payload = json.loads(_fetch(url, headers=headers))
         except Exception as exc:
             erreurs.append(f"{requete} : {type(exc).__name__}")
             continue
-        for r in (payload.get("results") or [])[:max_resultats]:
+        resultats = (payload.get("results") or [])[:min(max_resultats, limite_par_requete, budget_cycle - examines)]
+        for r in resultats:
+            examines += 1
             nom = str(r.get("nom", "")).strip()
-            segment = str(r.get("segment", "")).strip()
-            if not nom or nom in vus:
+            segment = str(r.get("segment", "")).strip().lower()
+            if not nom or nom.casefold() in vus:
                 continue
-            if segment in ("famille", "particulier"):
-                ecartes += 1  # particuliers : sources interdites, non collectés
+            if segment in ("famille", "particulier", "candidat"):
+                ecartes += 1
+                if segment in ("famille", "particulier"):
+                    particuliers_ecartes += 1
                 continue
-            vus.add(nom)
+            vus.add(nom.casefold())
             brut.append({
                 "nom": nom, "segment": segment or "entreprise", "profil": "professionnel",
                 "ville": str(r.get("ville", "")).strip(), "zone": str(r.get("zone", "")).strip(),
@@ -508,10 +577,21 @@ def collecter_web(requetes=None, max_resultats=25):
                 "signaux": str(r.get("signaux", "")).strip(),
                 "consentement": "inconnu", "consentement_preuve": "{}",
             })
-    info = {"connecteur": "recherche_web", "etat": "ok", "resultats": len(brut), "erreurs": erreurs}
+    if con is not None and examines:
+        with con:
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                        (budget_key, str(used + examines)))
+    info = {"connecteur": "recherche_web", "etat": "ok", "resultats": len(brut),
+            "requetes": len(requetes_actives), "examines": examines,
+            "plafond_journalier": plafond, "budget_cycle": budget_cycle,
+            "utilises_aujourdhui": used + examines,
+            "erreurs": erreurs}
     if ecartes:
-        info["particuliers_ecartes"] = ecartes
+        info["profils_non_pro_ecartes"] = ecartes
+    if particuliers_ecartes:
+        info["particuliers_ecartes"] = particuliers_ecartes
     return brut, info
+
 
 
 def enrichir(brut, fetcher=None):
@@ -1117,7 +1197,7 @@ def run_cycle(con, actor="prospector", bruts=None, enrich=True):
         except Exception as exc:
             resume["erreurs"].append(f"demandes_entrantes : {type(exc).__name__}")
         try:
-            web, info = collecter_web()
+            web, info = collecter_web(con=con)
             candidats.extend(web)
             resume["connecteurs"].append(info)
         except Exception as exc:
@@ -1716,27 +1796,56 @@ def dashboard(con):
 
 
 def scheduler_tick(con, maintenant=None):
-    """Planification quotidienne : cycle de capture puis rapport, une fois par jour."""
+    """Lance la recherche à intervalle de 5 h et construit le digest une fois par jour."""
     maintenant = maintenant or datetime.now(v.ZONE)
+    if maintenant.tzinfo is None:
+        maintenant = maintenant.replace(tzinfo=v.ZONE)
     jour = maintenant.date().isoformat()
-    heure = int(os.getenv("YALLAH_DIGEST_HOUR", "8") or 8)
-    if maintenant.hour < heure:
-        return None
+    heure_digest = int(os.getenv("YALLAH_DIGEST_HOUR", "8") or 8)
+
     def _get(cle):
         row = con.execute("SELECT value FROM settings WHERE key=?", (cle,)).fetchone()
         return row[0] if row else ""
+
+    # Compatibilité avec l'ancienne planification quotidienne.
+    last_cycle = _get("prospector_last_cycle_at")
+    if not last_cycle and _get("prospector_last_cycle") == jour:
+        last_cycle = maintenant.isoformat(timespec="seconds")
+        with con:
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                        ("prospector_last_cycle_at", last_cycle))
+
+    cycle_due = not bool(last_cycle)
+    if last_cycle:
+        try:
+            precedent = datetime.fromisoformat(last_cycle)
+            if precedent.tzinfo is None:
+                precedent = precedent.replace(tzinfo=maintenant.tzinfo)
+            intervalle = max(1, int(os.getenv("YALLAH_RESEARCH_INTERVAL_HOURS", "5") or 5))
+            cycle_due = maintenant >= precedent + timedelta(hours=intervalle)
+        except (TypeError, ValueError):
+            cycle_due = True
+
     resume = None
-    if _get("prospector_last_cycle") != jour:
+    if cycle_due:
         resume = run_cycle(con, actor="scheduler")
         with con:
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                        ("prospector_last_cycle_at", maintenant.isoformat(timespec="seconds")))
             con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", ("prospector_last_cycle", jour))
-    if _get("prospector_last_digest") != jour:
-        digest = build_digest(con, jour)
+
+    digest_result = None
+    if maintenant.hour >= heure_digest and _get("prospector_last_digest") != jour:
+        digest_result = build_digest(con, jour)
         with con:
             con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", ("prospector_last_digest", jour))
         if os.getenv("YALLAH_DIGEST_AUTO", "") == "1":
             envoyer_digest(con, jour, actor="scheduler")
-        return {"cycle": resume, "digest": digest}
+
+    if resume is not None and digest_result is not None:
+        return {"cycle": resume, "digest": digest_result}
+    if digest_result is not None:
+        return {"digest": digest_result}
     return resume
 
 

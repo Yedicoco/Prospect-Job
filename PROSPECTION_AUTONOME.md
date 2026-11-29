@@ -169,6 +169,27 @@ claire (STOP). Trois langues : français, darija, arabe.
 
 ---
 
+## Recherche autonome toutes les 5 heures
+
+Le serveur vérifie chaque minute si le prochain cycle est dû. La recherche B2B
+repart au plus tôt **5 heures après le précédent**, même après un redémarrage
+(horodatage conservé dans la table des paramètres). Les requêtes tournent entre
+Casablanca, Rabat, Marrakech, Tanger, Agadir et Fès, et couvrent hôtels, riads,
+restaurants, traiteurs, conciergeries, résidences, crèches/écoles, structures
+seniors et gestion immobilière.
+
+Le plafond YALLAH_RESEARCH_MAX_PER_DAY est un **budget journalier partagé et
+persisté** (50 résultats examinés par défaut, pas 50 à chaque cycle). Le moteur
+fait tourner au maximum YALLAH_RESEARCH_QUERIES_PER_CYCLE requêtes par passage.
+La recherche reste inactive tant que YALLAH_RESEARCH_ENABLED=1 et
+YALLAH_RESEARCH_API_URL ne sont pas configurés. Si YALLAH_RESEARCH_API_KEY est
+défini, il est transmis à l'endpoint configuré comme Bearer token. Le digest
+reste quotidien et indépendant de la fréquence de recherche.
+
+Cette planification ne lance **aucun message commercial** : elle découvre,
+vérifie, dédoublonne, score et prépare les fiches. Les particuliers et candidats
+restent exclus de la prospection froide.
+
 ## 9. Rapport quotidien des demandes
 
 Envoyé au propriétaire (canaux digest : email / WhatsApp / tableau de bord),
@@ -245,7 +266,8 @@ kill switch. Tout envoi réel exige une validation UI explicite.
 
 | Variable | Rôle |
 |---|---|
-| `YALLAH_RESEARCH_ENABLED` / `YALLAH_RESEARCH_API_URL` / `YALLAH_RESEARCH_MAX_PER_DAY` | API de recherche autorisée (pros) |
+| `YALLAH_RESEARCH_ENABLED` / `YALLAH_RESEARCH_API_URL` / `YALLAH_RESEARCH_API_KEY` | API de recherche autorisée (pros) |
+| `YALLAH_RESEARCH_INTERVAL_HOURS` / `YALLAH_RESEARCH_QUERIES_PER_CYCLE` / `YALLAH_RESEARCH_MAX_PER_DAY` | Intervalle 5 h, rotation des requêtes et budget journalier partagé |
 | `YALLAH_DIGEST_TO` / `YALLAH_DIGEST_WHATSAPP` / `YALLAH_DIGEST_AUTO` / `YALLAH_DIGEST_HOUR` | rapport quotidien propriétaire |
 | `YALLAH_ENABLE_LIVE` | maître d'ouverture des envois réels (0 par défaut) |
 | `YALLAH_AUTO_REPLY` | réponse automatique au 1er message B2C (0 par défaut = préparation seule) |
