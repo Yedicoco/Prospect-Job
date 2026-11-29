@@ -285,7 +285,7 @@ class SocialRateLimitManager:
         return {
             "provider": group,
             "status": int(status),
-            "blocked_until": _iso(retry_at) if retry_at and not ok else "",
+            "blocked_until": _iso(retry_at) if retry_at and (not ok or (usage is not None and usage >= 95) or (active_block and current < active_block)) else "",
             "provider_remaining": remaining,
             "meta_usage_pct": usage,
             "ok": ok,
