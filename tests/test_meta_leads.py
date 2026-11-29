@@ -11,6 +11,16 @@ import webapp
 
 
 class MetaLeadMappingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = webapp.DB
+        webapp.DB = Path(self.temp.name) / "meta.sqlite3"
+        webapp.initialize()
+
+    def tearDown(self):
+        webapp.DB = self.old_db
+        self.temp.cleanup()
+
     def test_maps_contact_and_only_explicit_channel_consents(self):
         body = meta_leads.map_lead({
             "id": "lead-123",
@@ -43,21 +53,12 @@ class MetaLeadMappingTests(unittest.TestCase):
         self.assertEqual(body["whatsapp"], "+212600000001")
 
     def test_queue_is_idempotent_and_rejects_other_page(self):
-        temp = tempfile.TemporaryDirectory()
-        old_db = webapp.DB
-        try:
-            webapp.DB = Path(temp.name) / "meta.sqlite3"
-            webapp.initialize()
-            meta_leads.initialize(webapp.connect)
-            with patch.dict(os.environ, {"META_PAGE_ID": "page-1"}):
-                with webapp.connect() as con:
-                    self.assertTrue(meta_leads.enqueue_event(con, "page-1", {"leadgen_id": "lead-1", "form_id": "form-1"}))
-                    self.assertFalse(meta_leads.enqueue_event(con, "page-1", {"leadgen_id": "lead-1", "form_id": "form-1"}))
-                    with self.assertRaises(ValueError):
-                        meta_leads.enqueue_event(con, "page-2", {"leadgen_id": "lead-2"})
-        finally:
-            webapp.DB = old_db
-            temp.cleanup()
+        with patch.dict(os.environ, {"META_PAGE_ID": "page-1"}):
+            with webapp.connect() as con:
+                self.assertTrue(meta_leads.enqueue_event(con, "page-1", {"leadgen_id": "lead-1", "form_id": "form-1"}))
+                self.assertFalse(meta_leads.enqueue_event(con, "page-1", {"leadgen_id": "lead-1", "form_id": "form-1"}))
+                with self.assertRaises(ValueError):
+                    meta_leads.enqueue_event(con, "page-2", {"leadgen_id": "lead-2"})
 
     def test_fetch_uses_authorization_header_not_query_string(self):
         captured = {}
