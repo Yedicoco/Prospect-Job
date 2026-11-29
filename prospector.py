@@ -856,7 +856,8 @@ def score_besoin_client(demande, today=None):
     valide_contact, norm = _contact_valide(demande)
     if not valide_contact:
         canal_pts = 0
-        motifs.append("aucun canal de contact valide")
+        if demande.get("source_kind") not in ("reseau_social_public", "annonce_publique_b2c"):
+            motifs.append("aucun canal de contact valide")
     else:
         canal_pts = min(15, (8 if (norm.whatsapp or norm.phone) else 0) + (7 if norm.email else 0))
     detail["canal_valide"] = canal_pts
@@ -1254,6 +1255,9 @@ def qualifier_finding(con, brut, today=None):
     elif not valide_contact and profil == "professionnel":
         # Une entreprise sourcée sans contact public reste à enrichir ; aucun envoi possible.
         statut, motif = "a_verifier", "coordonnées professionnelles publiques à rechercher"
+    elif not valide_contact and profil == "particulier" and brut.get("source_kind") in ("reseau_social_public", "annonce_publique_b2c"):
+        # Demande publique conservée comme opportunité B2C ; contact interdit sans démarche volontaire/accord.
+        statut, motif = "a_verifier", "demande publique à vérifier ; obtenir un canal volontaire et le consentement"
     elif not valide_contact and profil != "candidat":
         statut, motif = "exclu", "coordonnées invalides"
     elif evaluation["motifs"]:
