@@ -58,9 +58,11 @@ SOURCES_AUTORISEES_PARTICULIERS = (
     "publicite_entrant",       # réponse à une pub / campagne avec formulaire
     "parrainage_consenti",     # référence client, avec accord de la personne
     "partenaire_consenti",     # partenaire transmettant une demande consentie
-    "reseau_social_public",    # publication publique détectée ; vérification/consentement avant contact
-    "annonce_publique_b2c",    # demande publique explicite d'une famille ; aucun démarchage automatique
 )
+
+# Sources publiques de veille B2C : conservées pour qualification, mais ne valent
+# jamais demande entrante, consentement ou autorisation de recontact.
+SOURCES_B2C_PUBLIQUES = ("reseau_social_public", "annonce_publique_b2c")
 
 VILLE_PRINCIPALE = "casablanca"
 BASSINS_PROCHES = {"bouskoura", "mohammedia", "nouaceur", "dar bouazza", "mediouna"}
@@ -1233,7 +1235,7 @@ def qualifier_finding(con, brut, today=None):
     profil = detecter_profil(brut)
 
     # Sources interdites pour les particuliers : non collectées (Loi 09-08).
-    if profil in ("particulier", "candidat") and brut.get("source_kind", "manuel") not in SOURCES_AUTORISEES_PARTICULIERS:
+    if profil in ("particulier", "candidat") and brut.get("source_kind", "manuel") not in (SOURCES_AUTORISEES_PARTICULIERS + SOURCES_B2C_PUBLIQUES):
         return None, "source_interdite"
 
     valide_contact, norm = _contact_valide(brut)
