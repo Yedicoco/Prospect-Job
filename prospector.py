@@ -566,7 +566,7 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
                 "tel": str(r.get("tel", "")).strip(), "whatsapp": str(r.get("whatsapp", "")).strip(),
                 "source_kind": "google_places", "source_url": str(r.get("url_source", "")).strip(),
                 "source_date": v.today().isoformat(), "source_extrait": str(r.get("extrait", ""))[:400],
-                "besoin_probable": [c for c in re.split(r"[|,;\\s]+", str(r.get("besoin_probable", ""))) if c],
+                "besoin_probable": [c for c in re.split(r"[|,;\s]+", str(r.get("besoin_probable", ""))) if c],
                 "signaux": str(r.get("signaux", "")).strip(),
                 "consentement": "inconnu", "consentement_preuve": "{}",
             })
