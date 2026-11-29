@@ -496,8 +496,8 @@ class ConsentementIntakeTests(unittest.TestCase):
     def test_formulaire_html_cases_distinctes_jamais_precochees(self):
         html = Path('web/public.html').read_text(encoding='utf-8')
         import re
-        case_recontact = re.search(r'<input name="consent_recontact"[^>]*>', html)
-        case_whatsapp = re.search(r'<input name="consent_whatsapp"[^>]*>', html)
+        case_recontact = re.search(r'<input name="consentement_recontact"[^>]*>', html)
+        case_whatsapp = re.search(r'<input name="consentement_whatsapp"[^>]*>', html)
         self.assertIsNotNone(case_recontact)
         self.assertIsNotNone(case_whatsapp)
         self.assertNotIn('checked', case_recontact.group(0))
@@ -505,7 +505,8 @@ class ConsentementIntakeTests(unittest.TestCase):
         self.assertIn('required', case_recontact.group(0))
         self.assertIn(operations.CONSENT_RECONTACT_FORMULATION, html)
         self.assertIn(operations.CONSENT_WHATSAPP_FORMULATION, html)
+        self.assertIn('La case WhatsApp est facultative', html)
         js = Path('web/public.js').read_text(encoding='utf-8')
-        self.assertIn("body.consent_recontact=form.get('consent_recontact')==='on';", js)
-        self.assertIn("body.consent_whatsapp=form.get('consent_whatsapp')==='on';", js)
+        self.assertIn("form.get('consentement_recontact')==='on'", js)
+        self.assertIn("form.get('consentement_whatsapp')==='on'", js)
 

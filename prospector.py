@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS send_queue(
   updated TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS queue_statut ON send_queue(statut,date_prevue);
-CREATE TABLE IF NOT EXISTS daily_digests(
+CREATE TABLE IF NOT EXISTS prospector_digests(
   id INTEGER PRIMARY KEY,
   jour TEXT NOT NULL UNIQUE,
   payload TEXT NOT NULL,
@@ -275,6 +275,13 @@ def configure(factory):
             if nom not in colonnes:
                 con.execute(f"ALTER TABLE prospect_findings ADD COLUMN {nom} {definition}")
         con.execute("INSERT OR IGNORE INTO schema_migrations VALUES (5,?)", (now(),))
+        # v6 : la table de rapports prospector (renommée prospector_digests) ne doit
+        # pas entrer en collision avec daily_digests du moteur d'acquisition.
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_digests'").fetchone():
+            colonnes = {r["name"] for r in con.execute("PRAGMA table_info(daily_digests)")}
+            if "jour" in colonnes:
+                con.execute("DROP TABLE daily_digests")
+        con.execute("INSERT OR IGNORE INTO schema_migrations VALUES (6,?)", (now(),))
 
 
 # ---------------------------------------------------------------------------
@@ -375,27 +382,43 @@ def collecter_formulaire(con):
                 "canal": src, "formulation": "demande écrite de la personne à Yallah Services",
                 "ip": d.get("client_ip", ""), "version_formulaire": d.get("notice_version", ""),
             }
-        consent_recontact = bool(d.get("consent_recontact")) or src != "formulaire_entrant"
+        # Clés de consentement : canoniques FR (formulaire public) + alias EN.
+        consent_recontact = bool(d.get("consentement_recontact", d.get("consent_recontact"))) or src != "formulaire_entrant"
+        consent_whatsapp = bool(d.get("consentement_whatsapp", d.get("consent_whatsapp")))
+        # Champs volontaires du formulaire enrichi (jamais inventés s'ils sont absents).
+        TYPE_BESOIN_CODES = {"menage": "MEN", "cuisine": "CUI", "garde_enfants": "NOU",
+                             "aide_domicile": "MAI"}
+        urgence_map = {"immediate": "urgente", "semaine": "cette semaine",
+                       "mois": "planifiée", "flexible": "planifiée"}
+        frequence_map = {"ponctuel": "ponctuelle", "hebdomadaire": "hebdomadaire",
+                         "temps_partiel": "temps partiel", "temps_plein": "temps plein"}
+        codes = [d["besoin"]] if d.get("besoin") in BESOINS_B2C_CODES else []
+        if not codes and d.get("type_besoin") in TYPE_BESOIN_CODES:
+            codes = [TYPE_BESOIN_CODES[d["type_besoin"]]]
+        if not codes and detection["prestation"]:
+            codes = [detection["prestation"]]
         brut.append({
             "nom": d.get("name", "") or "Demande " + str(row["id"]),
             "segment": "famille", "profil": "particulier",
             "ville": d.get("city", ""), "zone": d.get("zone", "") or detection["zone"],
-            "site_web": "", "email": d.get("email", ""),
-            "tel": d.get("tel", ""), "whatsapp": d.get("tel", ""),
+            "site_web": "", "email": d.get("email", ""), "tel": d.get("tel", ""),
+            "whatsapp": d.get("whatsapp", "") or d.get("tel", ""),
             "source_kind": src, "source_url": "",
             "source_reference": f"ENT-{row['id']:06d}",
             "source_date": (row["created"] or "")[:10],
             "source_extrait": texte[:400],
-            "besoin_probable": [d["besoin"]] if d.get("besoin") in BESOINS_B2C_CODES else (
-                [detection["prestation"]] if detection["prestation"] else []),
+            "besoin_probable": codes,
             "signaux": detection["resume"],
             "consentement": "accorde" if consent_recontact else "inconnu",
             "consentement_preuve": json.dumps(consent_preuve, ensure_ascii=False),
             "consent_recontact": consent_recontact,
-            "consent_whatsapp": bool(d.get("consent_whatsapp")),
-            "urgence": detection["urgence"], "frequence": detection["frequence"],
-            "date_besoin": detection["date_besoin"], "budget_indicatif": detection["budget"],
-            "langue_preferee": detection["langue"], "canal_prefere": detection["canal"],
+            "consent_whatsapp": consent_whatsapp,
+            "urgence": urgence_map.get(d.get("urgence", ""), detection["urgence"]),
+            "frequence": frequence_map.get(d.get("frequence", ""), detection["frequence"]),
+            "date_besoin": d.get("date_souhaitee", "") or detection["date_besoin"],
+            "budget_indicatif": d.get("budget_indicatif", "") or detection["budget"],
+            "langue_preferee": d.get("langue_preferee", "") or detection["langue"],
+            "canal_prefere": d.get("canal_prefere", "") or detection["canal"],
         })
     return brut
 
@@ -1433,7 +1456,7 @@ def build_digest(con, jour=None):
         "alertes": alertes[:20],
     }
     with con:
-        con.execute("INSERT INTO daily_digests(jour,payload,created) VALUES (?,?,?) "
+        con.execute("INSERT INTO prospector_digests(jour,payload,created) VALUES (?,?,?) "
                     "ON CONFLICT(jour) DO UPDATE SET payload=excluded.payload,created=excluded.created",
                     (jour, json.dumps(digest, ensure_ascii=False), now()))
     return digest
@@ -1530,7 +1553,7 @@ def render_whatsapp(digest):
 def envoyer_digest(con, jour=None, actor="admin"):
     """Livraison du rapport aux canaux du propriétaire (jamais aux prospects)."""
     jour = jour or v.today().isoformat()
-    row = con.execute("SELECT * FROM daily_digests WHERE jour=?", (jour,)).fetchone()
+    row = con.execute("SELECT * FROM prospector_digests WHERE jour=?", (jour,)).fetchone()
     digest = json.loads(row["payload"]) if row else build_digest(con, jour)
     texte, html_corps = render_email(digest)
     resume = {"email": "non_configure", "whatsapp": "non_configure"}
@@ -1557,10 +1580,10 @@ def envoyer_digest(con, jour=None, actor="admin"):
         except Exception:
             resume["whatsapp"] = "echec"
     with con:
-        con.execute("UPDATE daily_digests SET email_statut=?,whatsapp_statut=? WHERE jour=?",
+        con.execute("UPDATE prospector_digests SET email_statut=?,whatsapp_statut=? WHERE jour=?",
                     (resume["email"], resume["whatsapp"], jour))
         con.execute("INSERT INTO audit_log(actor,action,entity,entity_id,detail,created) VALUES (?,?,?,?,?,?)",
-                    (actor, "prospector_digest", "daily_digests", None, json.dumps(resume), now()))
+                    (actor, "prospector_digest", "prospector_digests", None, json.dumps(resume), now()))
     return {"digest": digest, "livraison": resume}
 
 
@@ -1667,7 +1690,7 @@ def stats(con):
 
 def dashboard(con):
     jour = v.today().isoformat()
-    row = con.execute("SELECT * FROM daily_digests WHERE jour=?", (jour,)).fetchone()
+    row = con.execute("SELECT * FROM prospector_digests WHERE jour=?", (jour,)).fetchone()
     queue = [dict(r) for r in con.execute("SELECT * FROM send_queue ORDER BY updated DESC LIMIT 200")]
     findings = _findings_liste(con)
     for f in findings:

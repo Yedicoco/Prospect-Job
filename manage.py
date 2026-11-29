@@ -9,6 +9,8 @@ from pathlib import Path
 import access
 import operations
 import webapp
+import yallah_autonome as autonome
+import yallah_connectors as connectors
 
 
 def main():
@@ -23,6 +25,10 @@ def main():
     sub.add_parser('prospector-digest')
     pimp=sub.add_parser('prospector-import');pimp.add_argument('file')
     psearch=sub.add_parser('prospector-search');psearch.add_argument('query')
+    digest=sub.add_parser('daily-digest');digest.add_argument('--date',default='');digest.add_argument('--send',action='store_true');digest.add_argument('--live',action='store_true');digest.add_argument('--email',default='');digest.add_argument('--whatsapp',default='')
+    ap_cmd=sub.add_parser('autopilot-run');ap_cmd.add_argument('--live',action='store_true')
+    audit_cmd=sub.add_parser('audit-export');audit_cmd.add_argument('--format',choices=('csv','json'),default='csv');audit_cmd.add_argument('--out',default='')
+    sub.add_parser('imap-poll')
     sub.add_parser('check')
     args=parser.parse_args()
     if args.command=='restore':
@@ -72,6 +78,30 @@ def main():
                 bruts,info=prospector.collecter_web([args.query])
                 print(json.dumps(prospector.run_cycle(con,'cli',bruts=bruts),ensure_ascii=False))
                 print(json.dumps(info,ensure_ascii=False))
+    elif args.command=='daily-digest':
+        if args.send:
+            res=autonome.envoyer_daily_digest(email_to=args.email,whatsapp_to=args.whatsapp,actor='cli')
+        else:
+            jour_val=webapp.validation.day(args.date,'Date digest') if args.date else None
+            res=autonome.generer_daily_digest(jour=jour_val,actor='cli')
+        print(json.dumps(res,ensure_ascii=False,indent=2))
+    elif args.command=='autopilot-run':
+        res=autonome.executer_cycle_autopilot(actor='cli',dry_run=not args.live)
+        print(json.dumps(res,ensure_ascii=False,indent=2))
+    elif args.command=='audit-export':
+        out_data,_mime=autonome.exporter_audit(args.format)
+        if args.out:
+            p=Path(args.out)
+            p.write_bytes(out_data)
+            print('Export écrit dans',p)
+        else:
+            print(out_data.decode('utf-8'))
+    elif args.command=='imap-poll':
+        polled=connectors.EmailConnector.fetch_unseen_imap()
+        results=[]
+        for msg in polled:
+            results.append(autonome.enregistrer_reponse({'canal':'email','expediteur':msg['sender_email'],'contenu':msg['body']},actor='imap'))
+        print(json.dumps({'fetched':len(polled),'processed':results},ensure_ascii=False))
     else:
         with webapp.connect() as con:
             print('Intégrité :',con.execute('PRAGMA integrity_check').fetchone()[0])

@@ -253,7 +253,7 @@ class ProspectorTests(unittest.TestCase):
     def test_digest_un_seul_par_jour(self):
         prospector.build_digest(self.con)
         prospector.build_digest(self.con)
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM daily_digests").fetchone()[0], 1)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 1)
 
     def test_envoyer_digest_sans_fournisseur_ne_dit_pas_envoye(self):
         prospector.build_digest(self.con)
@@ -269,7 +269,7 @@ class ProspectorTests(unittest.TestCase):
         self.assertIsNone(r2)
         self.assertEqual(self.con.execute(
             "SELECT COUNT(*) FROM audit_log WHERE action='prospector_cycle'").fetchone()[0], 1)
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM daily_digests").fetchone()[0], 1)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM prospector_digests").fetchone()[0], 1)
 
     def test_scheduler_avant_l_heure(self):
         with patch.dict(os.environ, {"YALLAH_DIGEST_HOUR": "23"}):
