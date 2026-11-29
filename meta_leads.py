@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -45,7 +46,9 @@ def normalize_fields(field_data) -> dict[str, str]:
     for item in field_data:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
             continue
-        name = re.sub(r"[^a-z0-9]+", "_", item["name"].casefold()).strip("_")
+        folded = unicodedata.normalize("NFKD", item["name"].casefold())
+        folded = "".join(char for char in folded if not unicodedata.combining(char))
+        name = re.sub(r"[^a-z0-9]+", "_", folded).strip("_")
         values = item.get("values", [])
         if isinstance(values, list):
             value = ", ".join(str(v).strip() for v in values if v is not None)
@@ -68,14 +71,14 @@ def map_lead(lead: dict) -> dict:
                 return value
         return ""
 
-    first_name = first("first_name", "prenom", "prénom")
+    first_name = first("first_name", "prenom")
     last_name = first("last_name", "nom")
     name = first("full_name", "name", "nom_complet") or " ".join(x for x in (first_name, last_name) if x)
     phone = first("phone_number", "phone", "telephone", "tel", "mobile")
     email = first("email", "e_mail", "adresse_email")
     city = first("city", "ville")
     district = first("neighborhood", "district", "quartier", "zone")
-    message = first("message", "description", "besoin", "your_message", "décrivez_votre_besoin")
+    message = first("message", "description", "besoin", "your_message", "decrivez_votre_besoin")
     service = first("service", "service_type", "type_de_service", "prestation")
     if service and service.casefold() not in (message or "").casefold():
         message = (message + " — " if message else "") + "Service demandé : " + service
