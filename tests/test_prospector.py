@@ -74,6 +74,17 @@ class ProspectorTests(unittest.TestCase):
         self.assertEqual(r["niveau"], "Exclu")
         self.assertIn("hors zone desservie", r["motifs"])
 
+    def test_prospect_sans_coordonnees_publiques_reste_a_enrichir(self):
+        brut = brut_hotel(email="", tel="", whatsapp="")
+        score = prospector.scorer(brut)
+        self.assertEqual(score["niveau"], "C")
+        self.assertFalse(score["motifs"])
+        self.assertTrue(any("aucune coordonnée" in r for r in score["risques"]))
+        finding, categorie = prospector.qualifier_finding(self.con, brut)
+        self.assertIsNotNone(finding)
+        self.assertEqual(categorie, "insere")
+        self.assertEqual(finding["niveau"], "C")
+
     def test_exclusion_contact_invalide_et_source_douteuse(self):
         r = prospector.scorer(brut_hotel(email="pas-un-email", tel="", source_url=""))
         self.assertEqual(r["niveau"], "Exclu")
