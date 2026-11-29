@@ -1228,6 +1228,9 @@ def qualifier_finding(con, brut, today=None):
         with con:
             for cle_sup in messages.cles_contact({"email": norm.email, "tel": norm.phone, "whatsapp": norm.whatsapp}):
                 con.execute("INSERT OR IGNORE INTO suppressions VALUES (?,?)", (cle_sup, now()))
+    elif not valide_contact and profil == "professionnel":
+        # Une entreprise sourcée sans contact public reste à enrichir ; aucun envoi possible.
+        statut, motif = "a_verifier", "coordonnées professionnelles publiques à rechercher"
     elif not valide_contact and profil != "candidat":
         statut, motif = "exclu", "coordonnées invalides"
     elif evaluation["motifs"]:
