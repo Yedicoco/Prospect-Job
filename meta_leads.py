@@ -8,7 +8,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -205,10 +205,15 @@ def process_pending(factory, rate_limits, *, limit=10, fetcher=fetch_lead, clock
         app_limit = None
 
     with factory() as con:
+        # Reprendre un claim abandonné après un redémarrage brutal du processus.
+        stale = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
+        con.execute("UPDATE meta_lead_queue SET status='pending' WHERE status='processing' AND updated_at<?", (stale,))
         rows = [dict(row) for row in con.execute(
             "SELECT * FROM meta_lead_queue WHERE status='pending' AND next_attempt<=? ORDER BY created_at LIMIT ?",
             (float(clock()), max(1, min(int(limit), 50))),
         ).fetchall()]
+        for row in rows:
+            con.execute("UPDATE meta_lead_queue SET status='processing',updated_at=? WHERE leadgen_id=? AND status='pending'", (_now(), row["leadgen_id"]))
 
     processed = 0
     for row in rows:
