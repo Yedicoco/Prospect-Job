@@ -326,6 +326,47 @@ class ProspectorTests(unittest.TestCase):
         finally:
             prospector._fetcher = None
 
+    def test_recherche_web_plafond_journalier_partage(self):
+        reponse = json.dumps({"results": [
+            {"nom": "Hotel Quota", "segment": "hotel", "ville": "Casablanca",
+             "url_source": "https://quota.example.com", "extrait": "établissement hôtelier"},
+            {"nom": "Hotel Quota 2", "segment": "hotel", "ville": "Casablanca",
+             "url_source": "https://quota2.example.com", "extrait": "établissement hôtelier"},
+        ]})
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda _url: reponse
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_MAX_PER_DAY": "1",
+            }):
+                bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
+                suivants, meta_suivants = prospector.collecter_web(["hotel"], con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(bruts), 1)
+        self.assertEqual(meta["utilises_aujourdhui"], 1)
+        self.assertEqual(suivants, [])
+        self.assertEqual(meta_suivants["etat"], "plafond_journalier_atteint")
+
+    def test_recherche_web_fait_tourner_les_requetes(self):
+        urls = []
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda url: (urls.append(url) or json.dumps({"results": []}))
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "1",
+            }):
+                prospector.collecter_web(con=self.con)
+                prospector.collecter_web(con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(urls), 2)
+        self.assertNotEqual(urls[0], urls[1])
+
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"
         chemin.write_text("nom,segment,ville,source_url\nX,hotel,Casablanca,\n", encoding="utf-8")
