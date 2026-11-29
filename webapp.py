@@ -260,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
                 ))
             except (ValueError, KeyError, TypeError) as exc:
                 return self.respond({'error': str(exc)}, 400)
+        if url.path in ('/api/autonome/dashboard', '/api/autonome/fiche') and self.user['role'] not in ('admin', 'commercial'):
+            return self.respond({'error': 'Accès acquisition réservé aux rôles commercial et administrateur'}, 403)
         if url.path == '/api/autonome/dashboard':
             return self.respond(autonome.tableau_bord_acquisition())
         if url.path == '/api/autonome/fiche':
