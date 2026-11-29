@@ -2,6 +2,8 @@
 
 ## Application web
 
+**Nouveau :** **moteur de capture de demandes clients (B2C)** + assistant commercial autonome (`prospector.py`) — les demandes des **familles et particuliers** (aide à domicile) sont captées **uniquement quand ils nous contactent** (formulaires avec double consentement explicite, WhatsApp/email/appels entrants, campagnes), analysées (besoin, quartier, urgence), notées **Besoin Client Score 0–100** (A/B/C/Exclu), avec réponse de prise en charge préparée FR/darija/arabe et **rapport quotidien** (email / WhatsApp / tableau de bord). Pour les **professionnels** seulement : veille et prospection B2B sourcées. **Jamais d'extraction de contacts privés, jamais d'envoi automatique** : tout envoi attend votre validation explicite. Guide : [PROSPECTION_AUTONOME.md](PROSPECTION_AUTONOME.md).
+
 **Nouveau :** registre de sources d’acquisition **A1–C** (`yallah_sources.py`), file quotidienne scorée avec relances graduées **J+3 / J+7 / J+14** servies avant les 1ers contacts (plafond 15/jour), suivi du temps opérateur en minutes et **ROI réel par source (MAD et MAD/h uniquement sur factures/encaissements réels)**, ainsi que **35 pages SEO locales publiques** (`/services` et `/services/<slug>`) reliées au formulaire entrant et à WhatsApp. Guide du parcours : [IMPLEMENTATION.md](IMPLEMENTATION.md) · Kit pilote terrain B2B/B2C : [PILOTE_LANCEMENT.md](PILOTE_LANCEMENT.md).
 
 Une interface web en français est maintenant disponible : tableau de bord, gestion des prospects, préparation des messages, suivi manuel, refus et besoins d’emploi. Les **campagnes automatiques email et WhatsApp Business** sont disponibles, en simulation par défaut ; les envois réels exigent qualification des contacts, configuration des fournisseurs et activation explicite.

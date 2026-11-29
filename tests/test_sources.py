@@ -330,6 +330,8 @@ class SourcesAndAcquisitionTests(unittest.TestCase):
                         'source': 'site_formulaire:CAS-CAL-MEN',
                         'message': 'Bonjour, besoin hebdomadaire pour villa à Californie.',
                         'acknowledge': True,
+                        'consent_recontact': True,
+                        'consent_whatsapp': True,
                     }).encode('utf-8'),
                     headers={'Content-Type': 'application/json'},
                     method='POST',

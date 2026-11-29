@@ -25,6 +25,7 @@ import yallah_messages as messages
 import yallah_emploi as emploi
 import yallah_b2c as b2c
 import yallah_sources as sources
+import prospector
 from yallah_prospection import SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -66,6 +67,7 @@ def initialize(recover=True):
             con.execute("INSERT INTO settings VALUES ('initialized','yes')")
     campaigns.configure(connect, state, recover=recover)
     operations.configure(connect)
+    prospector.configure(connect)
     access.configure(connect)
     access.production_check()
     DB.chmod(0o600)
@@ -259,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(campaigns.health())
         if url.path == '/api/campaigns':
             return self.respond(campaigns.dashboard())
+        if url.path == '/api/prospector':
+            with connect() as con:
+                return self.respond(prospector.dashboard(con))
         if url.path == '/api/state' or url.path == '/api/export':
             langue=args.get('langue',['fr'])[0]
             if langue not in ['fr','darija','arabe']:
@@ -271,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             data['token']=TOKEN
             data['user']=self.user
             return self.respond(data)
-        files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/operations.js':'operations.js'}
+        files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/operations.js':'operations.js','/prospector.js':'prospector.js'}
         if url.path not in files: return self.respond({'error':'Introuvable'},404)
         file=ROOT/'web'/files[url.path]
         mime={'html':'text/html','js':'text/javascript','css':'text/css'}[file.suffix[1:]]
@@ -291,7 +296,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if not intake_rate_limit(self.client_address[0]):
                     return self.respond({'error': 'Trop de demandes, réessayez plus tard'}, 429)
-                return self.respond(operations.intake_submit(self.json_body(15000)))
+                body = self.json_body(15000)
+                body['client_ip'] = self.client_address[0]  # preuve de consentement (IP si disponible)
+                return self.respond(operations.intake_submit(body))
             except (ValueError, TypeError, KeyError) as exc:
                 return self.respond({'error': str(exc)}, 400)
         if urlparse(self.path).path == '/unsubscribe':
@@ -318,6 +325,25 @@ class Handler(BaseHTTPRequestHandler):
                     if incoming['kind']=='candidature' and self.user['role'] not in ('admin','recrutement'):
                         return self.respond({'error':'Accès recrutement requis'},403)
                 return self.respond(operations.execute(action, body, actor))
+            if self.path == '/api/prospector':
+                action = body.get('action')
+                if action in ('digest_send', 'autopilot'):
+                    if not self.permit('admin'): return
+                elif action in ('run_cycle', 'decision', 'digest_build'):
+                    if not self.permit('prospector_action'): return
+                else:
+                    return self.respond({'error': 'Action prospection inconnue'}, 400)
+                with connect() as con:
+                    if action == 'run_cycle':
+                        return self.respond({'resume': prospector.run_cycle(con, actor)})
+                    if action == 'decision':
+                        return self.respond(prospector.decision(con, body.get('decision'), body, actor))
+                    if action == 'digest_build':
+                        return self.respond({'digest': prospector.build_digest(con)})
+                    if action == 'digest_send':
+                        return self.respond(prospector.envoyer_digest(con, actor=actor))
+                    if action == 'autopilot':
+                        return self.respond(prospector.set_autopilot(con, body.get('actif') is True, body.get('preuve', ''), actor))
             if self.path in ('/api/import', '/api/backup', '/api/campaigns/stop', '/api/campaigns/create', '/api/campaigns/control', '/api/permissions'):
                 if not self.permit('admin'): return
             if self.path == '/api/import':
@@ -486,6 +512,7 @@ if __name__=='__main__':
         raise
     initialize()
     campaigns.start_worker()
+    prospector.start_scheduler(connect)
     if os.getenv('YALLAH_AUTO_BACKUP', '1') == '1':
         threading.Thread(target=scheduled_backups, daemon=True, name='Yallah-backups').start()
     server = ThreadingHTTPServer(('0.0.0.0', args.port), Handler)

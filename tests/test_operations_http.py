@@ -56,7 +56,7 @@ class OperationsHTTPTests(unittest.TestCase):
         with patch.dict(os.environ,{'YALLAH_ADMIN_PASSWORD':'test-admin-password-protected'}):
             self.assertEqual(self.request('/demande')[0],200)
             self.assertEqual(self.request('/candidature')[0],200)
-            body={'kind':'demande','name':'Client','email':'test@example.invalid','tel':'','city':'Rabat','message':'Un besoin à étudier','acknowledge':True}
+            body={'kind':'demande','name':'Client','email':'test@example.invalid','tel':'','city':'Rabat','message':'Un besoin à étudier','acknowledge':True,'consent_recontact':True}
             self.assertTrue(json.loads(self.request('/api/public/intake',body)[1])['ok'])
             # Aucun consentement marketing n'est créé.
             with webapp.connect() as con: self.assertEqual(con.execute('SELECT COUNT(*) FROM permissions').fetchone()[0],0)

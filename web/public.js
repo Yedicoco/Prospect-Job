@@ -34,6 +34,8 @@ if(publicForm){
    const form=new FormData(publicForm),body=Object.fromEntries(form);
    body.kind=publicKind;
    body.acknowledge=form.get('acknowledge')==='on';
+   body.consent_recontact=form.get('consent_recontact')==='on';
+   body.consent_whatsapp=form.get('consent_whatsapp')==='on';
    body.source=qs.get('source')||publicForm.dataset.defaultSource||(resolvedRef?'site_formulaire:'+resolvedRef:'site_formulaire');
    if(resolvedRef)body.b2c_ref=resolvedRef;
    if(body.need_id)body.need_id=Number(body.need_id);

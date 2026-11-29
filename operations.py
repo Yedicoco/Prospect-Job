@@ -1157,11 +1157,26 @@ def import_records(body, actor='local'):
     return {'applied': apply, 'rows': result}
 
 
+FORM_VERSION = '2026-11-27'
+# Formulations exactes affichées sur le formulaire public (apostrophes typographiques).
+CONSENT_RECONTACT_FORMULATION = "J’accepte que Yallah Services me recontacte au sujet de ma demande."
+CONSENT_WHATSAPP_FORMULATION = "J’accepte de recevoir des messages de Yallah Services sur WhatsApp."
+
+
 def intake_submit(body):
-    """File entrante : ni prospect autorisé ni candidat actif créé automatiquement."""
+    """File entrante : ni prospect autorisé ni candidat actif créé automatiquement.
+
+    Consentement : deux cases distinctes, jamais pré-cochées. La recontacte est
+    obligatoire (sinon impossible de répondre à la demande) ; l'opt-in WhatsApp
+    est spécifique. La preuve (date, heure, canal, formulations affichées, IP si
+    disponible, version du formulaire) est conservée avec la demande.
+    """
     kind = body.get('kind')
     if kind not in ('demande', 'candidature') or body.get('acknowledge') is not True:
         raise ValueError('Type et accord de traitement de la demande requis')
+    if body.get('consent_recontact') is not True:
+        raise ValueError("Consentement de recontact requis (case jamais pré-cochée)")
+    consent_whatsapp = body.get('consent_whatsapp') is True
     if body.get('website'):
         raise ValueError('Soumission refusée')
     email, tel = v.contact(body.get('email', ''), body.get('tel', ''))
@@ -1175,9 +1190,20 @@ def intake_submit(body):
         city_txt = decoded['ville']
     if not city_txt:
         city_txt = field(body, 'city', limit=100)
+    horodatage = now()
+    preuve = {
+        'date': horodatage[:10], 'heure': horodatage[11:16], 'canal': 'formulaire',
+        'formulation_recontact': CONSENT_RECONTACT_FORMULATION,
+        'formulation_whatsapp': CONSENT_WHATSAPP_FORMULATION,
+        'consent_recontact': True, 'consent_whatsapp': consent_whatsapp,
+        'ip': field(body, 'client_ip', False, 60),
+        'version_formulaire': FORM_VERSION,
+    }
     item = {'name': field(body, 'name', limit=150), 'email': email, 'tel': tel,
             'city': city_txt, 'message': msg_txt,
-            'acknowledge': True, 'notice_version': '2026-10-21'}
+            'acknowledge': True, 'notice_version': FORM_VERSION,
+            'consent_recontact': True, 'consent_whatsapp': consent_whatsapp,
+            'consent_preuve': preuve}
     if zone_txt:
         item['zone'] = zone_txt
     if decoded:
