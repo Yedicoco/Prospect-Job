@@ -516,6 +516,10 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
     if restant == 0:
         return [], {"connecteur": "recherche_web", "etat": "plafond_journalier_atteint",
                     "plafond_journalier": plafond, "utilises_aujourdhui": used}
+    intervalle = max(1, int(os.getenv("YALLAH_RESEARCH_INTERVAL_HOURS", "5") or 5))
+    cycles_par_jour = max(1, (24 + intervalle - 1) // intervalle)
+    budget_cycle = max(1, (plafond + cycles_par_jour - 1) // cycles_par_jour)
+    budget_cycle = min(restant, budget_cycle)
 
     if requetes is None and con is not None:
         try:
@@ -534,10 +538,11 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
         requetes_actives = list(requetes or REQUETES_WEB_DEFAUT)
 
     brut, vus, erreurs, ecartes, particuliers_ecartes, examines = [], set(), [], 0, 0, 0
+    limite_par_requete = max(1, (budget_cycle + len(requetes_actives) - 1) // len(requetes_actives))
     api_key = os.getenv("YALLAH_RESEARCH_API_KEY", "").strip()
     headers = {"Authorization": "Bearer " + api_key} if api_key else {}
     for requete in requetes_actives:
-        if examines >= restant:
+        if examines >= budget_cycle:
             break
         url = base.replace("{q}", quote_plus(requete))
         if not _url_publique_sure(url):
@@ -548,7 +553,7 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
         except Exception as exc:
             erreurs.append(f"{requete} : {type(exc).__name__}")
             continue
-        resultats = (payload.get("results") or [])[:min(max_resultats, restant - examines)]
+        resultats = (payload.get("results") or [])[:min(max_resultats, limite_par_requete, budget_cycle - examines)]
         for r in resultats:
             examines += 1
             nom = str(r.get("nom", "")).strip()
@@ -578,7 +583,8 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
                         (budget_key, str(used + examines)))
     info = {"connecteur": "recherche_web", "etat": "ok", "resultats": len(brut),
             "requetes": len(requetes_actives), "examines": examines,
-            "plafond_journalier": plafond, "utilises_aujourdhui": used + examines,
+            "plafond_journalier": plafond, "budget_cycle": budget_cycle,
+            "utilises_aujourdhui": used + examines,
             "erreurs": erreurs}
     if ecartes:
         info["profils_non_pro_ecartes"] = ecartes
