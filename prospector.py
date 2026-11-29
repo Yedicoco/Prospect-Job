@@ -666,13 +666,19 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
         q = qualifs.get(idx) or {}
         if q.get("qualifie") is not True:
             continue
-        nom = str(q.get("nom", "")).strip()[:180]
+        # Le nom provient du titre Tavily (source), pas d'une invention du modèle.
+        nom = str(r.get("title", "")).strip()[:180]
         segment = str(q.get("segment", "")).strip().lower()
         url = str(r.get("url", "")).strip()
         if not nom or segment not in segments_autorises or not url:
             continue
         extrait = str(r.get("content", "")).strip()[:400]
-        ville = str(q.get("ville", "")).strip()
+        ville_candidate = str(q.get("ville", "")).strip()
+        preuve_ville = _norm_ville(nom + " " + extrait)
+        ville = ville_candidate if (
+            _norm_ville(ville_candidate) in {_norm_ville(x) for x in VILLES_COUVERTES}
+            and _norm_ville(ville_candidate) in preuve_ville
+        ) else ""
         # Aucun contact direct n'est extrait ou déduit de la page de recherche.
         bruts.append({
             "nom": nom, "segment": segment, "profil": "professionnel",
