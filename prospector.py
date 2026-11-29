@@ -533,7 +533,7 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
     else:
         requetes_actives = list(requetes or REQUETES_WEB_DEFAUT)
 
-    brut, vus, erreurs, ecartes, examines = [], set(), [], 0, 0
+    brut, vus, erreurs, ecartes, particuliers_ecartes, examines = [], set(), [], 0, 0, 0
     api_key = os.getenv("YALLAH_RESEARCH_API_KEY", "").strip()
     headers = {"Authorization": "Bearer " + api_key} if api_key else {}
     for requete in requetes_actives:
@@ -557,6 +557,8 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
                 continue
             if segment in ("famille", "particulier", "candidat"):
                 ecartes += 1
+                if segment in ("famille", "particulier"):
+                    particuliers_ecartes += 1
                 continue
             vus.add(nom.casefold())
             brut.append({
@@ -580,6 +582,8 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
             "erreurs": erreurs}
     if ecartes:
         info["profils_non_pro_ecartes"] = ecartes
+    if particuliers_ecartes:
+        info["particuliers_ecartes"] = particuliers_ecartes
     return brut, info
 
 
