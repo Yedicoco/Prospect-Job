@@ -65,11 +65,13 @@ class SocialRateLimitTests(unittest.TestCase):
         state = social.integration_readiness({
             "META_ACCESS_TOKEN": "super-secret",
             "META_PAGE_ID": "page-1",
-            "META_LEADS_APPROVED": "yes",
+            "META_LEADS_APPROVED": "1",
         })
         self.assertTrue(state["facebook"]["configured"])
         self.assertNotIn("super-secret", repr(state))
         self.assertFalse(state["tiktok"]["configured"])
+        refused = social.integration_readiness({"META_ACCESS_TOKEN": "x", "META_PAGE_ID": "p", "META_LEADS_APPROVED": "no"})
+        self.assertFalse(refused["facebook"]["configured"])
 
 
 if __name__ == "__main__":
