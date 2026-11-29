@@ -367,6 +367,30 @@ class ProspectorTests(unittest.TestCase):
         self.assertEqual(len(urls), 2)
         self.assertNotEqual(urls[0], urls[1])
 
+    def test_recherche_web_repartit_le_budget_entre_les_requetes(self):
+        urls = []
+        reponse = json.dumps({"results": [
+            {"nom": f"Hotel Resultat {i}", "segment": "hotel", "ville": "Casablanca",
+             "url_source": f"https://hotel{i}.example.com", "extrait": "hôtel"}
+            for i in range(25)
+        ]})
+        ancien_fetcher = prospector._fetcher
+        prospector._fetcher = lambda url: (urls.append(url) or reponse)
+        try:
+            with patch.dict(os.environ, {
+                "YALLAH_RESEARCH_ENABLED": "1",
+                "YALLAH_RESEARCH_API_URL": "https://api.example.com/search?q={q}",
+                "YALLAH_RESEARCH_MAX_PER_DAY": "50",
+                "YALLAH_RESEARCH_INTERVAL_HOURS": "5",
+                "YALLAH_RESEARCH_QUERIES_PER_CYCLE": "5",
+            }):
+                _bruts, meta = prospector.collecter_web(con=self.con)
+        finally:
+            prospector._fetcher = ancien_fetcher
+        self.assertEqual(len(urls), 5)
+        self.assertEqual(meta["examines"], 10)
+        self.assertEqual(meta["budget_cycle"], 10)
+
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"
         chemin.write_text("nom,segment,ville,source_url\nX,hotel,Casablanca,\n", encoding="utf-8")
