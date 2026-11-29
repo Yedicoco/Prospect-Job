@@ -84,6 +84,7 @@ class ProspectorTests(unittest.TestCase):
         self.assertIsNotNone(finding)
         self.assertEqual(categorie, "insere")
         self.assertEqual(finding["niveau"], "C")
+        self.assertEqual(finding["statut"], "a_verifier")
 
     def test_exclusion_contact_invalide_et_source_douteuse(self):
         r = prospector.scorer(brut_hotel(email="pas-un-email", tel="", source_url=""))
@@ -391,22 +392,33 @@ class ProspectorTests(unittest.TestCase):
             if "tavily.com" in url:
                 return {"results": [
                     {"title": "Hôtel Riad", "url": "https://riad.example.ma", "content": "Hôtel et restaurant à Casablanca"},
-                    {"title": "Famille Zineb", "url": "https://famille.example.ma", "content": "Recherche une femme de ménage"},
-                    {"title": "Page LinkedIn", "url": "https://linkedin.com/company/riad", "content": "Hôtel"},
+                    {"title": "Demande publique ménage Casablanca", "url": "https://facebook.com/public/posts/123",
+                     "content": "Une famille à Casablanca recherche une femme de ménage à domicile."},
                 ]}
             return {"choices": [{"message": {"content": json.dumps({"items": [
                 {"id": 0, "qualifie": True, "nom": "Hôtel Riad", "segment": "hotel",
                  "ville": "Casablanca", "besoin_probable": ["PRP"], "signaux": "Hôtel et restaurant"},
-                {"id": 1, "qualifie": True, "nom": "Famille Zineb", "segment": "famille",
-                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "particulier"},
+                {"id": 1, "qualifie": True, "nom": "Demande publique ménage Casablanca", "segment": "famille",
+                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "recherche une femme de ménage"},
             ]})}}]}
         with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
             "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
             "GROQ_API_KEY": "test-groq"
         }):
-            bruts, meta = prospector.collecter_web(["hotel"])
-        self.assertEqual([b["nom"] for b in bruts], ["Hôtel Riad"])
+            bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
+        self.assertEqual([b["nom"] for b in bruts],
+                         ["Hôtel Riad", "Demande publique ménage Casablanca"])
+        self.assertEqual(bruts[1]["profil"], "particulier")
+        self.assertEqual(bruts[1]["source_kind"], "reseau_social_public")
         self.assertEqual(meta["resultats_tavily"], 2)
+        finding, categorie = prospector.qualifier_finding(self.con, bruts[1])
+        self.assertIsNotNone(finding)
+        self.assertEqual(categorie, "insere")
+        self.assertEqual(finding["profil"], "particulier")
+        self.assertEqual(finding["statut"], "a_verifier")
+        self.assertFalse(finding["email"] or finding["tel"] or finding["whatsapp"])
+        self.assertIn("prise de contact volontaire", finding["action_recommandee"])
+        self.assertFalse(prospector._source_entrante_volontaire(bruts[1]))
 
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"

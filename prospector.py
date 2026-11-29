@@ -47,8 +47,8 @@ _fetcher = None  # injectable pour les tests ; défaut : urlopen avec garde-fous
 # ---------------------------------------------------------------------------
 PROFILS = ("particulier", "professionnel", "candidat", "partenaire")
 
-# Sources autorisées pour un PARTICULIER : uniquement la personne qui écrit ou
-# consent volontairement. Toute autre source est interdite et non collectée.
+# Sources B2C : demandes entrantes consenties ET demandes publiques repérées.
+# Une source publique permet la détection/qualification, jamais le contact automatique.
 SOURCES_AUTORISEES_PARTICULIERS = (
     "formulaire_entrant",      # formulaire « Demande de prestation » / contact
     "whatsapp_entrant",        # clic bouton WhatsApp prérempli ou message reçu
@@ -59,6 +59,10 @@ SOURCES_AUTORISEES_PARTICULIERS = (
     "parrainage_consenti",     # référence client, avec accord de la personne
     "partenaire_consenti",     # partenaire transmettant une demande consentie
 )
+
+# Sources publiques de veille B2C : conservées pour qualification, mais ne valent
+# jamais demande entrante, consentement ou autorisation de recontact.
+SOURCES_B2C_PUBLIQUES = ("reseau_social_public", "annonce_publique_b2c")
 
 VILLE_PRINCIPALE = "casablanca"
 BASSINS_PROCHES = {"bouskoura", "mohammedia", "nouaceur", "dar bouazza", "mediouna"}
@@ -116,6 +120,8 @@ SOURCE_PAR_ORIGINE = {
     "site_officiel": "liste_froide_b2b",
     "annonce_emploi": "liste_froide_b2b",
     "reseau_social": "liste_froide_b2b",
+    "reseau_social_public": "veille_sociale_publique",
+    "annonce_publique_b2c": "veille_sociale_publique",
     "annuaire": "liste_froide_b2b",
     "csv_veille": "liste_froide_b2b",
     "manuel": "liste_froide_b2b",
@@ -285,7 +291,7 @@ def configure(factory):
 
 
 # ---------------------------------------------------------------------------
-# Connecteurs : uniquement des demandes entrantes pour les particuliers
+# Connecteurs : demandes entrantes + veille des demandes B2C publiques
 # ---------------------------------------------------------------------------
 def _url_publique_sure(url):
     """Garde-fou anti-SSRF : URL http(s) publique, sans identifiants, port standard."""
@@ -482,6 +488,18 @@ REQUETES_WEB_DEFAUT = (
     "agence immobiliere gestion locative Casablanca Maroc contact",
     "entreprise nettoyage Casablanca Maroc contact",
     "gestionnaire residence conciergerie Maroc contact",
+    "cherche femme de menage Casablanca Maroc site:facebook.com",
+    "cherche nounou garde enfants Casablanca Maroc site:facebook.com",
+    "cherche aide domicile Casablanca Maroc site:facebook.com",
+    "cherche cuisiniere Casablanca Maroc site:facebook.com",
+    "cherche femme de menage Rabat Maroc site:facebook.com",
+    "cherche nounou Rabat Maroc site:facebook.com",
+    "cherche femme de menage Marrakech Maroc site:facebook.com",
+    "cherche aide domicile Marrakech Maroc site:facebook.com",
+    "cherche femme de menage Tanger Maroc site:facebook.com",
+    "cherche aide domicile Agadir Maroc site:facebook.com",
+    "cherche femme de menage Maroc site:instagram.com",
+    "cherche nounou Maroc site:instagram.com",
 )
 
 
@@ -514,24 +532,31 @@ def _qualifier_lot_groq(resultats):
             "extrait": str(r.get("content", ""))[:1200],
         })
     prompt = (
-        "Tu qualifies des organisations au Maroc comme prospects B2B possibles pour "
-        "un service de mise en relation de personnel d'aide à domicile. "
-        "Ne retiens que des établissements/entreprises identifiables et réellement "
-        "susceptibles d'avoir un besoin professionnel de personnel (hôtels, riads, "
-        "restaurants, résidences, conciergeries, crèches, cliniques, gestionnaires, "
-        "entreprises). Exclure particuliers, candidats, pages d'annuaires sans "
-        "établissement identifiable, contenus hors Maroc et résultats non pertinents. "
-        "N'invente aucun fait, ville, besoin ou contact. Les indices doivent être "
-        "explicitement présents dans le titre/extrait. Réponds uniquement en JSON "
-        "valide au format {\"items\":[{\"id\":0,\"qualifie\":true,"
-        "\"nom\":\"...\",\"segment\":\"hotel|riad|restaurant|evenementiel|conciergerie|"
-        "creche_ecole|clinique_senior|relocation_rh|agence_immo|commerce|nettoyage|"
-        "construction|entreprise|partenaire|autre\",\"ville\":\"...\","
-        "\"besoin_probable\":[\"PRP\"],\"signaux\":\"faits explicites\"}]}. "
-        "Si une information est absente, utilise une chaîne vide et une liste vide."
+        "Tu qualifies des opportunités pour Yallah Services au Maroc, B2B ET B2C. "
+        "Ne rejette PAS une publication parce qu'elle vient d'un particulier ou d'un "
+        "réseau social. Identifie séparément : une famille/particulier qui exprime "
+        "publiquement un besoin d'aide à domicile (segment famille), un établissement "
+        "professionnel pouvant employer du personnel, ou un partenaire. Les demandes "
+        "de familles sont de la matière première utile : conserve-les dans leur "
+        "catégorie propre, sans les transformer en prospects B2B. Les résultats "
+        "sociaux accessibles publiquement sont admissibles. N'essaie pas d'accéder "
+        "aux profils privés, groupes fermés, espaces nécessitant une connexion ou "
+        "contenus non autorisés. Ne récupère aucune coordonnée personnelle depuis "
+        "les extraits. Aucun message ni sollicitation ne doit être envoyé sur la base "
+        "de cette détection ; contact ultérieur soumis à vérification et consentement "
+        "applicable. Exclure seulement spam, doublons manifestes, contenu hors Maroc "
+        "et résultats sans rapport. N'invente aucun fait, ville, besoin ou contact. "
+        "Les indices doivent être explicitement présents dans le titre/extrait. "
+        "Réponds uniquement en JSON valide au format {\"items\":[{\"id\":0,"
+        "\"qualifie\":true,\"nom\":\"...\",\"segment\":\"famille|"
+        "hotel|riad|restaurant|evenementiel|conciergerie|creche_ecole|clinique_senior|"
+        "relocation_rh|agence_immo|commerce|nettoyage|construction|entreprise|"
+        "partenaire|autre\",\"ville\":\"...\",\"besoin_probable\":[\"MEN\"],"
+        "\"signaux\":\"faits explicites\"}]}. Si une information est absente, "
+        "utilise une chaîne vide et une liste vide."
     )
     payload = {
-        "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
         "temperature": 0,
         "max_tokens": 1800,
         "response_format": {"type": "json_object"},
@@ -638,11 +663,9 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
                 if not _url_publique_sure(url):
                     continue
                 host = (urlparse(url).hostname or "").lower()
-                if any(host == d or host.endswith("." + d) for d in (
-                    "facebook.com", "instagram.com", "tiktok.com", "linkedin.com",
-                    "whatsapp.com", "t.me", "telegram.me", "x.com"
-                )):
-                    continue
+                # Les plateformes sociales ne sont pas exclues : seuls les contenus
+                # réellement accessibles publiquement retournés par Tavily sont traités.
+                # Aucun accès aux groupes fermés/profils privés n'est tenté.
                 resultats_vus.add(cle_resultat)
                 resultats_tavily.append(item)
                 if len(resultats_tavily) >= limite:
@@ -666,18 +689,37 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
         q = qualifs.get(idx) or {}
         if q.get("qualifie") is not True:
             continue
-        nom = str(q.get("nom", "")).strip()[:180]
+        # Le nom provient du titre Tavily (source), pas d'une invention du modèle.
+        nom = str(r.get("title", "")).strip()[:180]
         segment = str(q.get("segment", "")).strip().lower()
         url = str(r.get("url", "")).strip()
-        if not nom or segment not in segments_autorises or not url:
+        if not nom or segment not in (segments_autorises | {"candidat"}) or not url:
             continue
         extrait = str(r.get("content", "")).strip()[:400]
-        ville = str(q.get("ville", "")).strip()
+        host = (urlparse(url).hostname or "").lower()
+        domaines_sociaux = ("facebook.com", "instagram.com", "tiktok.com", "linkedin.com",
+                            "x.com", "twitter.com", "youtube.com", "t.me", "telegram.me")
+        origine_sociale = any(host == d or host.endswith("." + d) for d in domaines_sociaux)
+        if segment == "famille":
+            profil_detecte = "particulier"
+            source_detectee = "reseau_social_public" if origine_sociale else "annonce_publique_b2c"
+        elif segment == "candidat":
+            profil_detecte = "candidat"
+            source_detectee = "reseau_social_public" if origine_sociale else "annonce_publique_b2c"
+        else:
+            profil_detecte = "professionnel"
+            source_detectee = "reseau_social" if origine_sociale else "annuaire"
+        ville_candidate = str(q.get("ville", "")).strip()
+        preuve_ville = _norm_ville(nom + " " + extrait)
+        ville = ville_candidate if (
+            _norm_ville(ville_candidate) in {_norm_ville(x) for x in VILLES_COUVERTES}
+            and _norm_ville(ville_candidate) in preuve_ville
+        ) else ""
         # Aucun contact direct n'est extrait ou déduit de la page de recherche.
         bruts.append({
-            "nom": nom, "segment": segment, "profil": "professionnel",
+            "nom": nom, "segment": segment, "profil": profil_detecte,
             "ville": ville, "zone": "", "site_web": "", "email": "", "tel": "",
-            "whatsapp": "", "source_kind": "annuaire", "source_url": url,
+            "whatsapp": "", "source_kind": source_detectee, "source_url": url,
             "source_date": v.today().isoformat(), "source_extrait": extrait,
             "besoin_probable": [str(c) for c in q.get("besoin_probable", [])
                                 if str(c) in {"PRP", "CUI", "SRV", "REN", "MAI", "NOU", "AGE", "NET", "GAR"}],
@@ -827,7 +869,8 @@ def score_besoin_client(demande, today=None):
     valide_contact, norm = _contact_valide(demande)
     if not valide_contact:
         canal_pts = 0
-        motifs.append("aucun canal de contact valide")
+        if demande.get("source_kind") not in ("reseau_social_public", "annonce_publique_b2c"):
+            motifs.append("aucun canal de contact valide")
     else:
         canal_pts = min(15, (8 if (norm.whatsapp or norm.phone) else 0) + (7 if norm.email else 0))
     detail["canal_valide"] = canal_pts
@@ -1147,6 +1190,8 @@ def peut_repondre_automatiquement(demande):
 
 def action_recommandee(demande):
     """Action opérateur recommandée selon canal et urgence (jamais un envoi auto)."""
+    if demande.get("source_kind") in SOURCES_B2C_PUBLIQUES:
+        return "vérifier la demande publique ; attendre une prise de contact volontaire et le consentement avant tout échange"
     urgence = demande.get("urgence", "")
     canal = demande.get("canal_prefere", "") or ""
     if demande.get("profil") == "candidat":
@@ -1191,7 +1236,7 @@ def qualifier_finding(con, brut, today=None):
     profil = detecter_profil(brut)
 
     # Sources interdites pour les particuliers : non collectées (Loi 09-08).
-    if profil in ("particulier", "candidat") and brut.get("source_kind", "manuel") not in SOURCES_AUTORISEES_PARTICULIERS:
+    if profil in ("particulier", "candidat") and brut.get("source_kind", "manuel") not in (SOURCES_AUTORISEES_PARTICULIERS + SOURCES_B2C_PUBLIQUES):
         return None, "source_interdite"
 
     valide_contact, norm = _contact_valide(brut)
@@ -1222,6 +1267,12 @@ def qualifier_finding(con, brut, today=None):
         with con:
             for cle_sup in messages.cles_contact({"email": norm.email, "tel": norm.phone, "whatsapp": norm.whatsapp}):
                 con.execute("INSERT OR IGNORE INTO suppressions VALUES (?,?)", (cle_sup, now()))
+    elif not valide_contact and profil == "professionnel":
+        # Une entreprise sourcée sans contact public reste à enrichir ; aucun envoi possible.
+        statut, motif = "a_verifier", "coordonnées professionnelles publiques à rechercher"
+    elif not valide_contact and profil == "particulier" and brut.get("source_kind") in ("reseau_social_public", "annonce_publique_b2c"):
+        # Demande publique conservée comme opportunité B2C ; contact interdit sans démarche volontaire/accord.
+        statut, motif = "a_verifier", "demande publique à vérifier ; obtenir un canal volontaire et le consentement"
     elif not valide_contact and profil != "candidat":
         statut, motif = "exclu", "coordonnées invalides"
     elif evaluation["motifs"]:
