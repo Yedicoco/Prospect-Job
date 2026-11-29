@@ -1885,7 +1885,7 @@ def dashboard(con):
     for f in findings:
         f.pop("score_detail", None)
     config = {
-        "recherche_web": "configurée (professionnels uniquement)" if os.getenv("YALLAH_RESEARCH_ENABLED") == "1" and os.getenv("YALLAH_RESEARCH_API_URL") else "non configurée",
+        "recherche_web": "Tavily + Groq configurés (professionnels uniquement)" if os.getenv("TAVILY_API_KEY") and os.getenv("GROQ_API_KEY") and os.getenv("YALLAH_RESEARCH_ENABLED", "1") == "1" else "non configurée",
         "digest_email": "configuré" if os.getenv("YALLAH_DIGEST_TO") else "non configuré",
         "digest_whatsapp": "configuré" if os.getenv("YALLAH_DIGEST_WHATSAPP") else "non configuré",
         "envoi_reel": "activé" if os.getenv("YALLAH_ENABLE_LIVE") == "1" else "simulation / manuel",
