@@ -1191,6 +1191,8 @@ def peut_repondre_automatiquement(demande):
 
 def action_recommandee(demande):
     """Action opérateur recommandée selon canal et urgence (jamais un envoi auto)."""
+    if demande.get("source_kind") in SOURCES_B2C_PUBLIQUES:
+        return "vérifier la demande publique ; attendre une prise de contact volontaire et le consentement avant tout échange"
     urgence = demande.get("urgence", "")
     canal = demande.get("canal_prefere", "") or ""
     if demande.get("profil") == "candidat":
