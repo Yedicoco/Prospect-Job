@@ -7,6 +7,7 @@ import os
 import time
 
 import operations
+import meta_leads
 import yallah_analyzer as analyzer
 import yallah_autonome as autonome
 import yallah_b2c as b2c
@@ -16,7 +17,7 @@ import validation
 
 def verify(provider, raw, headers):
     if provider == 'meta':
-        secret = os.getenv('WHATSAPP_APP_SECRET', '')
+        secret = os.getenv('META_APP_SECRET', '') or os.getenv('WHATSAPP_APP_SECRET', '')
         expected = 'sha256=' + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
         if not secret or not hmac.compare_digest(expected, headers.get('X-Hub-Signature-256', '')):
             raise ValueError('Signature Meta invalide')
@@ -50,6 +51,10 @@ def verify(provider, raw, headers):
             for change in entry.get('changes',[]):
                 if not isinstance(change,dict) or not isinstance(change.get('value',{}),dict): raise ValueError('Événement Meta invalide')
                 value=change.get('value',{})
+                if change.get('field') == 'leadgen':
+                    for key in ('leadgen_id','page_id','form_id'):
+                        if key in value and not isinstance(value[key], (str, int)):
+                            raise ValueError('Notification Lead Ads invalide')
                 for key in ('messages','statuses'):
                     if not isinstance(value.get(key,[]),list) or any(not isinstance(r,dict) for r in value.get(key,[])): raise ValueError('Événement Meta invalide')
     return data
@@ -85,6 +90,10 @@ def receive(provider, raw, headers):
             for entry in data.get('entry', []):
                 for change in entry.get('changes', []):
                     value = change.get('value', {})
+                    if change.get('field') == 'leadgen':
+                        if meta_leads.enqueue_event(con, str(entry.get('id', '')), value):
+                            processed += 1
+                        continue
                     for status in value.get('statuses', []):
                         state = status.get('status')
                         if state not in ('sent', 'delivered', 'read', 'failed'):
