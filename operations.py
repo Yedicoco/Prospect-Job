@@ -1177,13 +1177,28 @@ def import_records(body, actor='local'):
     return {'applied': apply, 'rows': result}
 
 
+FORM_VERSION = '2026-11-28'
+# Formulations exactes affichées sur le formulaire public (apostrophes typographiques).
+CONSENT_RECONTACT_FORMULATION = "J’accepte que Yallah Services me recontacte au sujet de ma demande."
+CONSENT_WHATSAPP_FORMULATION = "J’accepte de recevoir des messages de Yallah Services sur WhatsApp."
+
+
 def intake_submit(body):
-    """File entrante : ni prospect autorisé ni candidat actif créé automatiquement."""
+    """File entrante : ni prospect autorisé ni candidat actif créé automatiquement.
+
+    Consentement : deux cases distinctes, jamais pré-cochées. La recontacte est
+    obligatoire (sinon impossible de répondre à la demande) ; l'opt-in WhatsApp
+    est spécifique. La preuve (date, heure, canal, formulations affichées, IP si
+    disponible, version du formulaire) est conservée avec la demande.
+    """
     kind = body.get('kind')
-    consent_recontact = (body.get('consentement_recontact') is True) or (body.get('acknowledge') is True)
-    consent_whatsapp = body.get('consentement_whatsapp') is True
+    # Cases de consentement (noms FR canoniques, alias EN acceptés) : distinctes,
+    # jamais pré-cochées. La recontacte est obligatoire ; l'opt-in WhatsApp est
+    # spécifique et facultatif. Un simple « acknowledge » ne vaut pas consentement.
+    consent_recontact = (body.get('consentement_recontact') is True) or (body.get('consent_recontact') is True)
+    consent_whatsapp = (body.get('consentement_whatsapp') is True) or (body.get('consent_whatsapp') is True)
     if kind not in ('demande', 'candidature') or not consent_recontact:
-        raise ValueError('Type et accord de traitement de la demande requis')
+        raise ValueError('Type de demande et consentement de recontact requis (case jamais pré-cochée)')
     if body.get('website'):
         raise ValueError('Soumission refusée')
     whatsapp_txt = field(body, 'whatsapp', False, 40)
@@ -1198,10 +1213,22 @@ def intake_submit(body):
         city_txt = decoded['ville']
     if not city_txt:
         city_txt = field(body, 'city', limit=100)
+    horodatage = now()
+    preuve = {
+        'date': horodatage[:10], 'heure': horodatage[11:16], 'canal': 'formulaire',
+        'formulation_recontact': CONSENT_RECONTACT_FORMULATION,
+        'formulation_whatsapp': CONSENT_WHATSAPP_FORMULATION,
+        'consent_recontact': True, 'consent_whatsapp': consent_whatsapp,
+        'reponse_whatsapp': 'opt-in explicite' if consent_whatsapp else 'sans opt-in — WhatsApp non utilisé',
+        'ip': field(body, 'client_ip', False, 60),
+        'version_formulaire': FORM_VERSION,
+    }
     item = {'name': field(body, 'name', limit=150), 'email': email, 'tel': tel, 'whatsapp': whatsapp_txt,
             'city': city_txt, 'message': msg_txt,
-            'acknowledge': True, 'consentement_recontact': True, 'consentement_whatsapp': consent_whatsapp,
-            'notice_version': '2026-11-28'}
+            'acknowledge': True,
+            'consentement_recontact': True, 'consentement_whatsapp': consent_whatsapp,
+            'consent_recontact': True, 'consent_whatsapp': consent_whatsapp,
+            'consent_preuve': preuve, 'notice_version': FORM_VERSION}
     for opt_k in ('type_besoin', 'frequence', 'date_souhaitee', 'urgence', 'budget_indicatif', 'langue_preferee', 'canal_prefere'):
         val = field(body, opt_k, False, 120)
         if val:

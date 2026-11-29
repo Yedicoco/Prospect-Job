@@ -70,7 +70,8 @@ def allow(role, action):
     commercial = {
         'opportunity', 'task', 'need_from_opportunity', 'qualify_need', 'conversation',
         'email_ingest', 'proposal', 'intake_status', 'prospect_save', 'manual_action',
-        'intake_opportunity', 'time_log', 'autonome_demande', 'autonome_prospect',
+        'intake_opportunity', 'time_log', 'prospector_action',
+        'autonome_demande', 'autonome_prospect',
         'autonome_validate', 'autonome_pipeline', 'autonome_digest', 'autonome_reponse',
     }
     recruitment = {

@@ -110,7 +110,7 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual([p['version'] for p in operations.dashboard()['proposals']],[2,1])
 
     def test_intake_does_not_authorize_marketing_and_can_convert(self):
-        body={'kind':'demande','name':'Client entrant','email':'incoming@example.invalid','tel':'','city':'Rabat','message':'Demande de personnel','acknowledge':True,'source':'publication-test'}
+        body={'kind':'demande','name':'Client entrant','email':'incoming@example.invalid','tel':'','city':'Rabat','message':'Demande de personnel','acknowledge':True,'consent_recontact':True,'source':'publication-test'}
         operations.intake_submit(body)
         self.assertEqual(campaigns.dashboard()['permissions'],[])
         iid=operations.dashboard()['intake'][0]['id']
@@ -120,7 +120,7 @@ class OperationsTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.execute('intake_opportunity',intake_id=iid,kind='b2c',besoin='MEN',owner='Équipe',next_action='Rappeler',due=v.today().isoformat())
 
     def test_candidate_intake_requires_real_open_job(self):
-        body={'kind':'candidature','name':'Candidate','email':'applicant@example.invalid','tel':'','city':'Rabat','message':'Je propose ma candidature','acknowledge':True,'need_id':50}
+        body={'kind':'candidature','name':'Candidate','email':'applicant@example.invalid','tel':'','city':'Rabat','message':'Je propose ma candidature','acknowledge':True,'consent_recontact':True,'need_id':50}
         with self.assertRaises(ValueError): operations.intake_submit(body)
         body['need_id']=self.need()
         self.assertTrue(operations.intake_submit(body)['ok'])
@@ -354,6 +354,8 @@ class OperationsTests(unittest.TestCase):
             'city':'',
             'message':'Bonjour, réf CAS-ANF-MEN, nous cherchons une aide-ménagère régulière.',
             'acknowledge':True,
+            'consent_recontact':True,
+            'consent_whatsapp':True,
         })
         self.assertTrue(sub['ok'])
         inc=operations.dashboard()['intake'][0]
@@ -433,4 +435,78 @@ class OperationsTests(unittest.TestCase):
         dash=operations.dashboard()
         self.assertTrue(any(t['status']=='a_faire' and 'Rebond email' in t['title'] for t in dash['tasks']))
         self.assertEqual(dash['funnel']['by_channel']['email']['bounced'],1)
+
+
+class ConsentementIntakeTests(unittest.TestCase):
+    """Cases de consentement : distinctes, jamais pré-cochées, preuve conservée."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = webapp.DB
+        webapp.DB = Path(self.temp.name) / 'work.sqlite3'
+        webapp.initialize()
+
+    def tearDown(self):
+        webapp.DB = self.old_db
+        self.temp.cleanup()
+
+    def base(self, **modifs):
+        body = {'kind': 'demande', 'name': 'Mme Test', 'email': 'consent@example.invalid',
+                'tel': '', 'city': 'Casablanca', 'message': 'Besoin de ménage régulier',
+                'acknowledge': True, 'consent_recontact': True, 'client_ip': '203.0.113.9'}
+        body.update(modifs)
+        return body
+
+    def test_case_recontact_obligatoire(self):
+        with self.assertRaises(ValueError) as ctx:
+            operations.intake_submit(self.base(consent_recontact=False))
+        self.assertIn('recontact', str(ctx.exception))
+        with self.assertRaises(ValueError):
+            operations.intake_submit(self.base(consent_recontact='on'))  # strict : True seulement
+        self.assertTrue(operations.intake_submit(self.base())['ok'])
+
+    def dernier_payload(self):
+        with webapp.connect() as con:
+            row = con.execute('SELECT payload FROM intake ORDER BY id DESC LIMIT 1').fetchone()
+        return json.loads(row['payload'])
+
+    def test_preuve_conservee(self):
+        operations.intake_submit(self.base(consent_whatsapp=True))
+        payload = self.dernier_payload()
+        preuve = payload['consent_preuve']
+        self.assertEqual(preuve['date'], v.today().isoformat())
+        self.assertTrue(preuve['heure'])
+        self.assertEqual(preuve['canal'], 'formulaire')
+        self.assertIn('recontacte', preuve['formulation_recontact'])
+        self.assertIn('WhatsApp', preuve['formulation_whatsapp'])
+        self.assertEqual(preuve['ip'], '203.0.113.9')
+        self.assertEqual(preuve['version_formulaire'], operations.FORM_VERSION)
+        self.assertEqual(preuve['reponse_whatsapp'], 'opt-in explicite')
+        self.assertTrue(payload['consent_recontact'])
+        self.assertTrue(payload['consent_whatsapp'])
+
+    def test_optin_whatsapp_facultatif_et_trace(self):
+        operations.intake_submit(self.base())
+        payload = self.dernier_payload()
+        self.assertFalse(payload['consent_whatsapp'])
+        self.assertFalse(payload['consent_preuve']['consent_whatsapp'])
+        self.assertEqual(payload['consent_preuve']['reponse_whatsapp'],
+                         'sans opt-in — WhatsApp non utilisé')
+
+    def test_formulaire_html_cases_distinctes_jamais_precochees(self):
+        html = Path('web/public.html').read_text(encoding='utf-8')
+        import re
+        case_recontact = re.search(r'<input name="consentement_recontact"[^>]*>', html)
+        case_whatsapp = re.search(r'<input name="consentement_whatsapp"[^>]*>', html)
+        self.assertIsNotNone(case_recontact)
+        self.assertIsNotNone(case_whatsapp)
+        self.assertNotIn('checked', case_recontact.group(0))
+        self.assertNotIn('checked', case_whatsapp.group(0))
+        self.assertIn('required', case_recontact.group(0))
+        self.assertIn(operations.CONSENT_RECONTACT_FORMULATION, html)
+        self.assertIn(operations.CONSENT_WHATSAPP_FORMULATION, html)
+        self.assertIn('La case WhatsApp est facultative', html)
+        js = Path('web/public.js').read_text(encoding='utf-8')
+        self.assertIn("form.get('consentement_recontact')==='on'", js)
+        self.assertIn("form.get('consentement_whatsapp')==='on'", js)
 
