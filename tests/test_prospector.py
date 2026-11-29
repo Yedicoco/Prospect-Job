@@ -84,6 +84,7 @@ class ProspectorTests(unittest.TestCase):
         self.assertIsNotNone(finding)
         self.assertEqual(categorie, "insere")
         self.assertEqual(finding["niveau"], "C")
+        self.assertEqual(finding["statut"], "a_verifier")
 
     def test_exclusion_contact_invalide_et_source_douteuse(self):
         r = prospector.scorer(brut_hotel(email="pas-un-email", tel="", source_url=""))
