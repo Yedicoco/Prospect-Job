@@ -256,6 +256,13 @@ class SocialRateLimitManager:
 
         ok = 200 <= int(status) < 300
         with self.factory() as con:
+            existing = con.execute(
+                "SELECT blocked_until FROM social_api_quota WHERE provider=? AND account_key=?",
+                (group, key),
+            ).fetchone()
+            active_block = float(existing["blocked_until"]) if existing and existing["blocked_until"] else None
+            if ok and not (usage is not None and usage >= 95) and active_block and current < active_block:
+                retry_at = active_block
             con.execute("""
                 INSERT INTO social_api_quota(
                     provider,account_key,window_start,calls,provider_remaining,provider_reset_at,
