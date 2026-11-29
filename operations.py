@@ -1196,6 +1196,7 @@ def intake_submit(body):
         'formulation_recontact': CONSENT_RECONTACT_FORMULATION,
         'formulation_whatsapp': CONSENT_WHATSAPP_FORMULATION,
         'consent_recontact': True, 'consent_whatsapp': consent_whatsapp,
+        'reponse_whatsapp': 'opt-in explicite' if consent_whatsapp else 'sans opt-in — WhatsApp non utilisé',
         'ip': field(body, 'client_ip', False, 60),
         'version_formulaire': FORM_VERSION,
     }

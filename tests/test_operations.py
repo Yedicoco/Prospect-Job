@@ -481,6 +481,7 @@ class ConsentementIntakeTests(unittest.TestCase):
         self.assertIn('WhatsApp', preuve['formulation_whatsapp'])
         self.assertEqual(preuve['ip'], '203.0.113.9')
         self.assertEqual(preuve['version_formulaire'], operations.FORM_VERSION)
+        self.assertEqual(preuve['reponse_whatsapp'], 'opt-in explicite')
         self.assertTrue(payload['consent_recontact'])
         self.assertTrue(payload['consent_whatsapp'])
 
@@ -489,6 +490,8 @@ class ConsentementIntakeTests(unittest.TestCase):
         payload = self.dernier_payload()
         self.assertFalse(payload['consent_whatsapp'])
         self.assertFalse(payload['consent_preuve']['consent_whatsapp'])
+        self.assertEqual(payload['consent_preuve']['reponse_whatsapp'],
+                         'sans opt-in — WhatsApp non utilisé')
 
     def test_formulaire_html_cases_distinctes_jamais_precochees(self):
         html = Path('web/public.html').read_text(encoding='utf-8')

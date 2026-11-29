@@ -87,9 +87,25 @@ urgence, préférences religieuses/familiales/personnelles. L'extraction
 
 ## 5. Consentement (Loi 09-08 + WhatsApp)
 
-- **Deux cases distinctes, jamais pré-cochées**, sur chaque formulaire :
-  1. « J'accepte que Yallah Services me recontacte au sujet de ma demande. » — **obligatoire** (sans elle, impossible de répondre) ;
-  2. « J'accepte de recevoir des messages de Yallah Services sur WhatsApp. » — opt-in WhatsApp **spécifique** et facultatif (sinon : jamais de WhatsApp).
+**Choix arrêté** — la règle « deux cases obligatoires distinctes, jamais
+pré-cochées » est appliquée ainsi : les deux cases sont **obligatoirement
+présentes, distinctes et jamais pré-cochées** sur chaque formulaire ; chacune
+est **obligatoire pour son propre traitement** :
+
+1. « J'accepte que Yallah Services me recontacte au sujet de ma demande. » —
+   **case obligatoire à cocher** pour soumettre (demande comme candidature) :
+   sans elle, impossible de répondre, la demande serait inexploitable ;
+2. « J'accepte de recevoir des messages de Yallah Services sur WhatsApp. » —
+   **option spécifique et facultative** (« option WhatsApp » des leviers) :
+   non cochée = jamais de WhatsApp, mais la demande est traitée à l'identique
+   par email ou téléphone.
+
+*Pourquoi pas deux cases exigées pour soumettre ?* Un consentement WhatsApp
+forcé ne serait ni « libre, spécifique et éclairé » (Loi 09-08), ni un opt-in
+valable pour Meta, ni acceptable pour une candidature — et cela ferait perdre
+des demandes. L'opt-in facultatif récolte un consentement WhatsApp solide et
+défendable, sans jamais freiner la capture. La preuve distingue explicitement
+« opt-in explicite » et « sans opt-in — WhatsApp non utilisé ».
 - Un like, un commentaire, un appel manqué, une visite de page **ne valent pas
   consentement**.
 - La **preuve de consentement** est conservée avec la demande : date, heure,

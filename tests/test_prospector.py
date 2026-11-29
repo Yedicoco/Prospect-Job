@@ -577,6 +577,26 @@ class B2CDemandesTests(unittest.TestCase):
         txt2 = prospector.render_whatsapp(prospector.build_digest(self.con))
         self.assertIn("Mme Karima", txt2)
 
+    def test_sans_optin_whatsapp_traitable_par_email_jamais_whatsapp(self):
+        f, _ = prospector.qualifier_finding(self.con, brut_hotel(
+            nom="Mme Sans Optin", segment="famille", besoin_probable=["MEN"],
+            source_kind="formulaire_entrant", source_url="", tel="+212661112233",
+            consent_recontact=True,
+            consentement_preuve=json.dumps({"date": "2026-11-27", "canal": "formulaire"})))
+        prospector.decision(self.con, "valider",
+                            {"finding_id": f["id"], "canal": "email"}, "test")
+        # Canal WhatsApp refusé sans opt-in spécifique…
+        with self.assertRaises(ValueError) as ctx:
+            prospector.decision(self.con, "envoyer_maintenant",
+                                {"finding_id": f["id"], "confirm": True,
+                                 "canal": "whatsapp", "prenom": "Yallah"}, "test")
+        self.assertIn("WhatsApp", str(ctx.exception))
+        # …mais la demande reste traitable : email autorisé (aucune perte d'affaire).
+        r = prospector.decision(self.con, "envoyer_maintenant",
+                                {"finding_id": f["id"], "confirm": True,
+                                 "canal": "email", "prenom": "Yallah"}, "test")
+        self.assertEqual(r["statut"], "envoye_manuel")
+
     def test_particulier_bloque_ou_reoriente_sans_envoi(self):
         f, _ = prospector.qualifier_finding(self.con, brut_hotel(
             nom="Mme Karima", segment="famille", besoin_probable=["MEN"],
