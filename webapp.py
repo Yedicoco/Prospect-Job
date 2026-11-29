@@ -218,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/unsubscribe':
             return self.unsubscribe_page(args)
         if url.path == '/webhooks/meta':
-            token = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '')
+            token = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '') or os.getenv('WHATSAPP_VERIFY_TOKEN', '')
             if token and hmac.compare_digest(args.get('hub.verify_token', [''])[0], token) and args.get('hub.mode') == ['subscribe']:
                 return self.respond(args.get('hub.challenge', [''])[0].encode(), mime='text/plain')
             return self.respond({'error': 'Vérification invalide'}, 403)
