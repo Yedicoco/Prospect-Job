@@ -421,6 +421,14 @@ class AutonomeWorkflowAndHTTPTests(unittest.TestCase):
         self.assertEqual(st_dash, 200)
         self.assertFalse(dash['autopilot']['enabled'])
 
+        # Les données d'acquisition (contacts, consentements, messages) sont réservées aux commerciaux et admins.
+        for route in ('/api/autonome/dashboard', '/api/autonome/fiche?type=prospect_pro&id=1'):
+            self.assertEqual(self._req('GET', route, user=None)[0], 401)
+            for creds in (('recr', 'RecruteurPassword26!'), ('reader', 'ReaderPassword2026!')):
+                self.assertEqual(self._req('GET', route, user=creds)[0], 403)
+        self.assertNotEqual(self._req('GET', '/api/autonome/dashboard', user=('sales', 'SalesPassword2026!!'))[0], 403)
+        self.assertNotEqual(self._req('GET', '/api/autonome/fiche?type=prospect_pro&id=1', user=('sales', 'SalesPassword2026!!'))[0], 403)
+
         # 2) Commercial, recruteur et lecture reçoivent 403 sur Auto-pilot ET sur /api/audit/export
         for creds in (('sales', 'SalesPassword2026!!'), ('recr', 'RecruteurPassword26!'), ('reader', 'ReaderPassword2026!')):
             self.assertEqual(self._req('POST', '/api/autonome/autopilot', {'action': 'config', 'enabled': True, 'confirm': True}, user=creds)[0], 403)
