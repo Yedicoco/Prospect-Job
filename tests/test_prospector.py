@@ -405,12 +405,18 @@ class ProspectorTests(unittest.TestCase):
             "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
             "GROQ_API_KEY": "test-groq"
         }):
-            bruts, meta = prospector.collecter_web(["hotel"])
+            bruts, meta = prospector.collecter_web(["hotel"], con=self.con)
         self.assertEqual([b["nom"] for b in bruts],
                          ["Hôtel Riad", "Demande publique ménage Casablanca"])
         self.assertEqual(bruts[1]["profil"], "particulier")
         self.assertEqual(bruts[1]["source_kind"], "reseau_social_public")
         self.assertEqual(meta["resultats_tavily"], 2)
+        finding, categorie = prospector.qualifier_finding(self.con, bruts[1])
+        self.assertIsNotNone(finding)
+        self.assertEqual(categorie, "insere")
+        self.assertEqual(finding["profil"], "particulier")
+        self.assertEqual(finding["statut"], "a_verifier")
+        self.assertFalse(finding["email"] or finding["tel"] or finding["whatsapp"])
 
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"
