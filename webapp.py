@@ -28,6 +28,7 @@ import yallah_sources as sources
 import prospector
 import yallah_autonome as autonome
 import yallah_connectors as connectors
+import social_integrations
 from yallah_prospection import SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +37,7 @@ TOKEN = secrets.token_urlsafe(32)
 
 _intake_hits = {}
 _intake_lock = threading.Lock()
+social_limits = None
 
 def intake_rate_limit(ip):
     with _intake_lock:
@@ -72,6 +74,8 @@ def initialize(recover=True):
     prospector.configure(connect)
     autonome.configure(connect)
     access.configure(connect)
+    global social_limits
+    social_limits = social_integrations.SocialRateLimitManager(connect)
     access.production_check()
     DB.chmod(0o600)
 
@@ -233,6 +237,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(b2c.trouver_case_b2c(args.get('ref', [''])[0]) or {})
         if not self.authorized():
             return
+        if url.path == '/api/social/status':
+            if self.user['role'] != 'admin':
+                return self.respond({'error': 'Accès administrateur requis'}, 403)
+            account_ids = {
+                'facebook': os.getenv('META_PAGE_ID', ''),
+                'instagram': os.getenv('META_PAGE_ID', ''),
+                'tiktok': os.getenv('TIKTOK_ADVERTISER_ID', ''),
+                'linkedin': os.getenv('LINKEDIN_AD_ACCOUNT_ID', ''),
+            }
+            quotas = {}
+            if social_limits:
+                for provider, account_id in account_ids.items():
+                    if account_id:
+                        quotas[provider] = social_limits.status(provider, account_id)
+            return self.respond({
+                'integrations': social_integrations.integration_readiness(os.environ),
+                'quotas': quotas,
+                'sync_intervals_seconds': social_integrations.DEFAULT_SYNC_INTERVAL_SECONDS,
+                'tokens_exposed': False,
+            })
         if url.path == '/api/operations':
             result = operations.dashboard()
             if self.user['role'] in ('commercial', 'lecture'):
