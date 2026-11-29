@@ -392,21 +392,24 @@ class ProspectorTests(unittest.TestCase):
             if "tavily.com" in url:
                 return {"results": [
                     {"title": "Hôtel Riad", "url": "https://riad.example.ma", "content": "Hôtel et restaurant à Casablanca"},
-                    {"title": "Famille Zineb", "url": "https://famille.example.ma", "content": "Recherche une femme de ménage"},
-                    {"title": "Page LinkedIn", "url": "https://linkedin.com/company/riad", "content": "Hôtel"},
+                    {"title": "Demande publique ménage Casablanca", "url": "https://facebook.com/public/posts/123",
+                     "content": "Une famille à Casablanca recherche une femme de ménage à domicile."},
                 ]}
             return {"choices": [{"message": {"content": json.dumps({"items": [
                 {"id": 0, "qualifie": True, "nom": "Hôtel Riad", "segment": "hotel",
                  "ville": "Casablanca", "besoin_probable": ["PRP"], "signaux": "Hôtel et restaurant"},
-                {"id": 1, "qualifie": True, "nom": "Famille Zineb", "segment": "famille",
-                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "particulier"},
+                {"id": 1, "qualifie": True, "nom": "Demande publique ménage Casablanca", "segment": "famille",
+                 "ville": "Casablanca", "besoin_probable": ["MEN"], "signaux": "recherche une femme de ménage"},
             ]})}}]}
         with patch.object(prospector, "_api_post_json", side_effect=fake_post), patch.dict(os.environ, {
             "YALLAH_RESEARCH_ENABLED": "1", "TAVILY_API_KEY": "test-tavily",
             "GROQ_API_KEY": "test-groq"
         }):
             bruts, meta = prospector.collecter_web(["hotel"])
-        self.assertEqual([b["nom"] for b in bruts], ["Hôtel Riad"])
+        self.assertEqual([b["nom"] for b in bruts],
+                         ["Hôtel Riad", "Demande publique ménage Casablanca"])
+        self.assertEqual(bruts[1]["profil"], "particulier")
+        self.assertEqual(bruts[1]["source_kind"], "reseau_social_public")
         self.assertEqual(meta["resultats_tavily"], 2)
 
     def test_csv_source_url_obligatoire(self):
