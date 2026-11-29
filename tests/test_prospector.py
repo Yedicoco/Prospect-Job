@@ -417,6 +417,8 @@ class ProspectorTests(unittest.TestCase):
         self.assertEqual(finding["profil"], "particulier")
         self.assertEqual(finding["statut"], "a_verifier")
         self.assertFalse(finding["email"] or finding["tel"] or finding["whatsapp"])
+        self.assertIn("prise de contact volontaire", finding["action_recommandee"])
+        self.assertFalse(prospector._source_entrante_volontaire(bruts[1]))
 
     def test_csv_source_url_obligatoire(self):
         chemin = Path(self.temp.name) / "veille.csv"
