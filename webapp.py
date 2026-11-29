@@ -253,8 +253,11 @@ class Handler(BaseHTTPRequestHandler):
                 for provider, account_id in account_ids.items():
                     if account_id:
                         quotas[provider] = social_limits.status(provider, account_id)
+            with connect() as con:
+                lead_queue = {row['status']: row['count'] for row in con.execute('SELECT status,COUNT(*) AS count FROM meta_lead_queue GROUP BY status').fetchall()}
             return self.respond({
                 'integrations': social_integrations.integration_readiness(os.environ),
+                'meta_lead_queue': lead_queue,
                 'quotas': quotas,
                 'sync_intervals_seconds': social_integrations.DEFAULT_SYNC_INTERVAL_SECONDS,
                 'tokens_exposed': False,
