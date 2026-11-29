@@ -43,6 +43,33 @@ Le moteur applique ces règles au niveau du code (non contournables côté inter
 
 ---
 
+### Gestion des API sociales et des quotas
+
+Le module `social_integrations.py` fournit un socle persistant de suivi des appels
+API et des files d'événements, avec :
+- regroupement Facebook / Instagram sous le quota Meta du compte concerné ;
+- compteurs par fournisseur et compte, sans conserver l'identifiant brut du compte ;
+- prise en compte de `Retry-After`, des en-têtes de quota génériques et des
+  en-têtes d'utilisation Meta lorsqu'ils sont fournis ;
+- backoff progressif sur erreurs serveur, pause sur 429 et suspension prudente
+  lorsque l'utilisation Meta approche de la saturation ;
+- déduplication des événements mis en file ;
+- endpoint administrateur `/api/social/status`, sans exposition des tokens.
+
+Les tokens ne sont jamais écrits en base ni renvoyés au navigateur : ils doivent
+être configurés dans le coffre de secrets de l'hébergeur. Les variables
+`*_LEADS_APPROVED=1` sont des verrous explicites à renseigner seulement après
+validation réelle des permissions et de l'accès au programme concerné. Un état
+« configured » signifie uniquement que la configuration locale est complète,
+pas que le fournisseur a vérifié ou approuvé l'application.
+
+Ce socle ne constitue pas encore les connecteurs de récupération de leads
+Facebook/Instagram, TikTok ou LinkedIn. Ils nécessitent les accès officiels,
+les permissions exactes, les identifiants de Pages / comptes publicitaires et
+des tests sur leads de test. Les messages privés, commentaires et publications
+sont des API distinctes des Lead Forms et ne sont pas activés par ce module.
+Aucun scraping, collecte d'abonnés ou DM commercial non sollicité n'est prévu.
+
 ## 3. Capture & analyse des Demandes Clients (B2C)
 
 ### Sources entrantes autorisées
