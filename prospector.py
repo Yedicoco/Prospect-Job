@@ -916,9 +916,13 @@ def scorer(brut, today=None):
     detail["besoin_probable"] = besoin
 
     valide_contact, norm = _contact_valide(brut)
+    champs_contact = any(str(brut.get(k, "") or "").strip() for k in ("email", "tel", "whatsapp"))
     if not valide_contact:
         coord = 0
-        motifs.append("coordonnées invalides")
+        if champs_contact:
+            motifs.append("coordonnées invalides")
+        else:
+            risques.append("aucune coordonnée professionnelle publique trouvée : vérification manuelle requise")
     else:
         coord = min(20, (8 if norm.email else 0) + (7 if norm.phone else 0) + (5 if norm.whatsapp else 0))
         if norm.email and _email_generique(norm.email):
@@ -964,6 +968,10 @@ def scorer(brut, today=None):
     total = seg + besoin + coord + loc + potentiel + fraicheur
     if motifs:
         niveau = "Exclu"
+    elif not valide_contact:
+        # Une entreprise sourcée sans coordonnées publiées reste une piste à enrichir,
+        # pas un prospect prêt à contacter ni une fiche à éliminer.
+        niveau = "C"
     elif total >= 75 and coord >= 12 and besoin >= 15 and not risques:
         niveau = "A"
     elif total >= 50 or (total >= 75 and risques):
