@@ -266,7 +266,8 @@ kill switch. Tout envoi réel exige une validation UI explicite.
 
 | Variable | Rôle |
 |---|---|
-| `YALLAH_RESEARCH_ENABLED` / `YALLAH_RESEARCH_API_URL` / `YALLAH_RESEARCH_API_KEY` | API de recherche autorisée (pros) |\n| `YALLAH_RESEARCH_INTERVAL_HOURS` / `YALLAH_RESEARCH_QUERIES_PER_CYCLE` / `YALLAH_RESEARCH_MAX_PER_DAY` | Intervalle 5 h, rotation des requêtes et budget journalier partagé |
+| `YALLAH_RESEARCH_ENABLED` / `YALLAH_RESEARCH_API_URL` / `YALLAH_RESEARCH_API_KEY` | API de recherche autorisée (pros) |
+| `YALLAH_RESEARCH_INTERVAL_HOURS` / `YALLAH_RESEARCH_QUERIES_PER_CYCLE` / `YALLAH_RESEARCH_MAX_PER_DAY` | Intervalle 5 h, rotation des requêtes et budget journalier partagé |
 | `YALLAH_DIGEST_TO` / `YALLAH_DIGEST_WHATSAPP` / `YALLAH_DIGEST_AUTO` / `YALLAH_DIGEST_HOUR` | rapport quotidien propriétaire |
 | `YALLAH_ENABLE_LIVE` | maître d'ouverture des envois réels (0 par défaut) |
 | `YALLAH_AUTO_REPLY` | réponse automatique au 1er message B2C (0 par défaut = préparation seule) |
