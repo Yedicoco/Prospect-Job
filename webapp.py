@@ -29,6 +29,7 @@ import prospector
 import yallah_autonome as autonome
 import yallah_connectors as connectors
 import social_integrations
+import meta_leads
 from yallah_prospection import SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -76,6 +77,7 @@ def initialize(recover=True):
     access.configure(connect)
     global social_limits
     social_limits = social_integrations.SocialRateLimitManager(connect)
+    meta_leads.initialize(connect)
     access.production_check()
     DB.chmod(0o600)
 
@@ -216,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/unsubscribe':
             return self.unsubscribe_page(args)
         if url.path == '/webhooks/meta':
-            token = os.getenv('WHATSAPP_VERIFY_TOKEN', '')
+            token = os.getenv('META_WEBHOOK_VERIFY_TOKEN', '')
             if token and hmac.compare_digest(args.get('hub.verify_token', [''])[0], token) and args.get('hub.mode') == ['subscribe']:
                 return self.respond(args.get('hub.challenge', [''])[0].encode(), mime='text/plain')
             return self.respond({'error': 'Vérification invalide'}, 403)
@@ -619,6 +621,7 @@ if __name__=='__main__':
         raise
     initialize()
     campaigns.start_worker()
+    meta_leads.start_worker(connect, social_limits)
     prospector.start_scheduler(connect)
     if os.getenv('YALLAH_AUTO_BACKUP', '1') == '1':
         threading.Thread(target=scheduled_backups, daemon=True, name='Yallah-backups').start()
