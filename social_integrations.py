@@ -278,7 +278,7 @@ class SocialRateLimitManager:
                     updated_at=excluded.updated_at
             """, (
                 group, key, remaining, reset_at,
-                retry_at if (not ok or (usage is not None and usage >= 95)) else None,
+                retry_at if (not ok or (usage is not None and usage >= 95) or (active_block and current < active_block)) else None,
                 0 if ok else 1,
                 int(status), str(error)[:500], _iso(current),
             ))
