@@ -485,21 +485,93 @@ REQUETES_WEB_DEFAUT = (
 )
 
 
-def collecter_web(requetes=None, max_resultats=25, con=None):
-    """Recherche B2B autorisée, plafonnée par jour et répartie entre villes/segments.
+def _api_post_json(url, payload, api_key, timeout=25):
+    """POST JSON vers un fournisseur configuré ; ne journalise jamais les secrets."""
+    if not _url_publique_sure(url):
+        raise ValueError("URL API refusée (garde-fou réseau)")
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = Request(url, data=data, method="POST", headers={
+        "Authorization": "Bearer " + api_key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    })
+    with urlopen(request, timeout=timeout) as response:
+        raw = response.read(1_000_000).decode("utf-8", "replace")
+    return json.loads(raw)
 
-    Jamais de collecte de particuliers : toute entrée « famille/particulier »
-    est écartée sans être stockée. Aucune requête sans YALLAH_RESEARCH_ENABLED=1.
-    Contrat JSON : {"results": [{"nom","segment","ville","zone","site","email",
-    "tel","whatsapp","url_source","extrait","besoin_probable","signaux"}]}.
-    Si YALLAH_RESEARCH_API_KEY est défini, il est transmis à l'endpoint configuré
-    sous forme Authorization: Bearer. La clé n'est jamais journalisée.
+
+def _qualifier_lot_groq(resultats):
+    """Classe les résultats Tavily sans créer de coordonnées ni de faits absents."""
+    cle = os.getenv("GROQ_API_KEY", "").strip()
+    if not cle:
+        return {}, "GROQ_API_KEY_absente"
+    elements = []
+    for i, r in enumerate(resultats):
+        elements.append({
+            "id": i,
+            "titre": str(r.get("title", ""))[:180],
+            "url": str(r.get("url", ""))[:500],
+            "extrait": str(r.get("content", ""))[:1200],
+        })
+    prompt = (
+        "Tu qualifies des organisations au Maroc comme prospects B2B possibles pour "
+        "un service de mise en relation de personnel d'aide à domicile. "
+        "Ne retiens que des établissements/entreprises identifiables et réellement "
+        "susceptibles d'avoir un besoin professionnel de personnel (hôtels, riads, "
+        "restaurants, résidences, conciergeries, crèches, cliniques, gestionnaires, "
+        "entreprises). Exclure particuliers, candidats, pages d'annuaires sans "
+        "établissement identifiable, contenus hors Maroc et résultats non pertinents. "
+        "N'invente aucun fait, ville, besoin ou contact. Les indices doivent être "
+        "explicitement présents dans le titre/extrait. Réponds uniquement en JSON "
+        "valide au format {\"items\":[{\"id\":0,\"qualifie\":true,"
+        "\"nom\":\"...\",\"segment\":\"hotel|riad|restaurant|evenementiel|conciergerie|"
+        "creche_ecole|clinique_senior|relocation_rh|agence_immo|commerce|nettoyage|"
+        "construction|entreprise|partenaire|autre\",\"ville\":\"...\","
+        "\"besoin_probable\":[\"PRP\"],\"signaux\":\"faits explicites\"}]}. "
+        "Si une information est absente, utilise une chaîne vide et une liste vide."
+    )
+    payload = {
+        "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "temperature": 0,
+        "max_tokens": 1800,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(elements, ensure_ascii=False)},
+        ],
+    }
+    response = _api_post_json(
+        "https://api.groq.com/openai/v1/chat/completions",
+        payload, cle, timeout=35,
+    )
+    content = response["choices"][0]["message"]["content"]
+    parsed = json.loads(content)
+    by_id = {}
+    for item in parsed.get("items", []):
+        try:
+            idx = int(item.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= idx < len(resultats):
+            by_id[idx] = item
+    return by_id, ""
+
+
+def collecter_web(requetes=None, max_resultats=25, con=None):
+    """Recherche B2B via Tavily, qualification groupée via Groq, sans contact deviné.
+
+    Les deux clés sont lues exclusivement depuis l'environnement. Tavily fournit
+    les résultats et leurs URL publiques ; Groq ne fait que classer les éléments
+    à partir de leurs titres/extraits. Les coordonnées ne sont jamais inventées.
     """
-    if os.getenv("YALLAH_RESEARCH_ENABLED", "") != "1":
+    if os.getenv("YALLAH_RESEARCH_ENABLED", "1") != "1":
         return [], {"connecteur": "recherche_web", "etat": "desactive"}
-    base = os.getenv("YALLAH_RESEARCH_API_URL", "").strip()
-    if not base:
-        return [], {"connecteur": "recherche_web", "etat": "non_configure"}
+    tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not tavily_key or not groq_key:
+        absentes = [k for k, val in (("TAVILY_API_KEY", tavily_key), ("GROQ_API_KEY", groq_key)) if not val]
+        return [], {"connecteur": "recherche_web", "etat": "non_configure",
+                    "cles_absentes": absentes}
 
     jour = v.today().isoformat()
     plafond = max(0, int(os.getenv("YALLAH_RESEARCH_MAX_PER_DAY", "50") or 50))
@@ -516,11 +588,10 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
     if restant == 0:
         return [], {"connecteur": "recherche_web", "etat": "plafond_journalier_atteint",
                     "plafond_journalier": plafond, "utilises_aujourdhui": used}
+
     intervalle = max(1, int(os.getenv("YALLAH_RESEARCH_INTERVAL_HOURS", "5") or 5))
     cycles_par_jour = max(1, (24 + intervalle - 1) // intervalle)
-    budget_cycle = max(1, (plafond + cycles_par_jour - 1) // cycles_par_jour)
-    budget_cycle = min(restant, budget_cycle)
-
+    budget_cycle = min(restant, max(1, (plafond + cycles_par_jour - 1) // cycles_par_jour))
     if requetes is None and con is not None:
         try:
             row = con.execute("SELECT value FROM settings WHERE key=?", (offset_key,)).fetchone()
@@ -531,66 +602,104 @@ def collecter_web(requetes=None, max_resultats=25, con=None):
                             int(os.getenv("YALLAH_RESEARCH_QUERIES_PER_CYCLE", "5") or 5)))
         requetes_actives = [REQUETES_WEB_DEFAUT[(offset + i) % len(REQUETES_WEB_DEFAUT)]
                             for i in range(nombre)]
-        prochain_offset = (offset + nombre) % len(REQUETES_WEB_DEFAUT)
         with con:
-            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (offset_key, str(prochain_offset)))
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                        (offset_key, str((offset + nombre) % len(REQUETES_WEB_DEFAUT))))
     else:
         requetes_actives = list(requetes or REQUETES_WEB_DEFAUT)
 
-    brut, vus, erreurs, ecartes, particuliers_ecartes, examines = [], set(), [], 0, 0, 0
-    limite_par_requete = max(1, (budget_cycle + len(requetes_actives) - 1) // len(requetes_actives))
-    api_key = os.getenv("YALLAH_RESEARCH_API_KEY", "").strip()
-    headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+    bruts, resultats_vus, erreurs = [], set(), []
+    resultats_tavily = []
+    limite = max(1, min(int(max_resultats), budget_cycle))
     for requete in requetes_actives:
-        if examines >= budget_cycle:
+        if len(resultats_tavily) >= limite:
             break
-        url = base.replace("{q}", quote_plus(requete))
-        if not _url_publique_sure(url):
-            erreurs.append("URL d'API refusée (garde-fou réseau)")
-            continue
         try:
-            payload = json.loads(_fetch(url, headers=headers))
+            payload = _api_post_json(
+                "https://api.tavily.com/search",
+                {
+                    "api_key": tavily_key,
+                    "query": requete + " Maroc",
+                    "search_depth": "basic",
+                    "topic": "general",
+                    "max_results": min(5, limite - len(resultats_tavily)),
+                    "include_answer": False,
+                    "include_raw_content": False,
+                },
+                tavily_key,
+                timeout=25,
+            )
+            for item in payload.get("results", []):
+                url = str(item.get("url", "")).strip()
+                titre = str(item.get("title", "")).strip()
+                cle_resultat = url.casefold()
+                if not titre or not url or cle_resultat in resultats_vus:
+                    continue
+                if not _url_publique_sure(url):
+                    continue
+                host = (urlparse(url).hostname or "").lower()
+                if any(host == d or host.endswith("." + d) for d in (
+                    "facebook.com", "instagram.com", "tiktok.com", "linkedin.com",
+                    "whatsapp.com", "t.me", "telegram.me", "x.com"
+                )):
+                    continue
+                resultats_vus.add(cle_resultat)
+                resultats_tavily.append(item)
+                if len(resultats_tavily) >= limite:
+                    break
         except Exception as exc:
-            erreurs.append(f"{requete} : {type(exc).__name__}")
+            erreurs.append(f"Tavily {type(exc).__name__}")
+    if not resultats_tavily:
+        return [], {"connecteur": "recherche_web", "etat": "aucun_resultat",
+                    "requetes": len(requetes_actives), "erreurs": erreurs}
+
+    try:
+        qualifs, erreur_groq = _qualifier_lot_groq(resultats_tavily)
+        if erreur_groq:
+            erreurs.append(erreur_groq)
+    except Exception as exc:
+        qualifs = {}
+        erreurs.append(f"Groq {type(exc).__name__}")
+
+    segments_autorises = set(SEGMENTS_PROSPECTION)
+    for idx, r in enumerate(resultats_tavily):
+        q = qualifs.get(idx) or {}
+        if q.get("qualifie") is not True:
             continue
-        resultats = (payload.get("results") or [])[:min(max_resultats, limite_par_requete, budget_cycle - examines)]
-        for r in resultats:
-            examines += 1
-            nom = str(r.get("nom", "")).strip()
-            segment = str(r.get("segment", "")).strip().lower()
-            if not nom or nom.casefold() in vus:
-                continue
-            if segment in ("famille", "particulier", "candidat"):
-                ecartes += 1
-                if segment in ("famille", "particulier"):
-                    particuliers_ecartes += 1
-                continue
-            vus.add(nom.casefold())
-            brut.append({
-                "nom": nom, "segment": segment or "entreprise", "profil": "professionnel",
-                "ville": str(r.get("ville", "")).strip(), "zone": str(r.get("zone", "")).strip(),
-                "site_web": str(r.get("site", "")).strip(), "email": str(r.get("email", "")).strip(),
-                "tel": str(r.get("tel", "")).strip(), "whatsapp": str(r.get("whatsapp", "")).strip(),
-                "source_kind": "google_places", "source_url": str(r.get("url_source", "")).strip(),
-                "source_date": v.today().isoformat(), "source_extrait": str(r.get("extrait", ""))[:400],
-                "besoin_probable": [c for c in re.split(r"[|,;\s]+", str(r.get("besoin_probable", ""))) if c],
-                "signaux": str(r.get("signaux", "")).strip(),
-                "consentement": "inconnu", "consentement_preuve": "{}",
-            })
-    if con is not None and examines:
+        nom = str(q.get("nom", "")).strip()[:180]
+        segment = str(q.get("segment", "")).strip().lower()
+        url = str(r.get("url", "")).strip()
+        if not nom or segment not in segments_autorises or not url:
+            continue
+        extrait = str(r.get("content", "")).strip()[:400]
+        ville = str(q.get("ville", "")).strip()
+        # Aucun contact direct n'est extrait ou déduit de la page de recherche.
+        bruts.append({
+            "nom": nom, "segment": segment, "profil": "professionnel",
+            "ville": ville, "zone": "", "site_web": "", "email": "", "tel": "",
+            "whatsapp": "", "source_kind": "annuaire", "source_url": url,
+            "source_date": v.today().isoformat(), "source_extrait": extrait,
+            "besoin_probable": [str(c) for c in q.get("besoin_probable", [])
+                                if str(c) in {"PRP", "CUI", "SRV", "REN", "MAI", "NOU", "AGE", "NET", "GAR"}],
+            "signaux": str(q.get("signaux", "")).strip()[:500],
+            "consentement": "inconnu", "consentement_preuve": "{}",
+        })
+    if con is not None:
+        examines = len(resultats_tavily)
         with con:
             con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                         (budget_key, str(used + examines)))
-    info = {"connecteur": "recherche_web", "etat": "ok", "resultats": len(brut),
-            "requetes": len(requetes_actives), "examines": examines,
-            "plafond_journalier": plafond, "budget_cycle": budget_cycle,
-            "utilises_aujourdhui": used + examines,
-            "erreurs": erreurs}
-    if ecartes:
-        info["profils_non_pro_ecartes"] = ecartes
-    if particuliers_ecartes:
-        info["particuliers_ecartes"] = particuliers_ecartes
-    return brut, info
+    return bruts, {
+        "connecteur": "recherche_web",
+        "etat": "ok" if not erreurs else "partiel",
+        "fournisseurs": ["Tavily", "Groq"],
+        "resultats_tavily": len(resultats_tavily),
+        "resultats_qualifies": len(bruts),
+        "requetes": len(requetes_actives),
+        "plafond_journalier": plafond,
+        "utilises_aujourdhui": used + len(resultats_tavily),
+        "erreurs": erreurs,
+    }
 
 
 
