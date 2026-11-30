@@ -590,8 +590,8 @@ class B2CDemandesTests(unittest.TestCase):
             self.assertEqual(f["profil"], "particulier", source)
             self.assertEqual(f["consentement"], "accorde", source)
 
-    def test_collecter_web_ignore_particuliers(self):
-        # Le moteur ne stocke qu'un établissement professionnel qualifié par Groq.
+    def test_collecter_web_conserve_demande_particulier_public(self):
+        # Une demande publique B2C est conservée sans inventer de coordonnées.
         def fake_post(url, payload, api_key, timeout=25):
             if "tavily.com" in url:
                 return {"results": [{"title": "Famille Exemple", "url": "https://famille.example.ma",
@@ -605,7 +605,12 @@ class B2CDemandesTests(unittest.TestCase):
             "GROQ_API_KEY": "test-groq"
         }):
             bruts, _meta = prospector.collecter_web(["menage"])
-        self.assertEqual(bruts, [])
+        self.assertEqual(len(bruts), 1)
+        self.assertEqual(bruts[0]["profil"], "particulier")
+        self.assertEqual(bruts[0]["source_kind"], "annonce_publique_b2c")
+        self.assertEqual(bruts[0]["source_url"], "https://famille.example.ma")
+        self.assertFalse(bruts[0]["email"] or bruts[0]["tel"] or bruts[0]["whatsapp"])
+        self.assertEqual(bruts[0]["consentement"], "inconnu")
 
     def test_collecter_csv_rejette_lignes_famille(self):
         import csv
