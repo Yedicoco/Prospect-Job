@@ -358,8 +358,8 @@ def integration_readiness(environ: Mapping[str, str] | None = None) -> dict[str,
     """État de configuration sans jamais renvoyer de secret ou de valeur de token."""
     env = environ or {}
     specs = {
-        "facebook": ("META_ACCESS_TOKEN", "META_PAGE_ID", "META_LEADS_APPROVED"),
-        "instagram": ("META_ACCESS_TOKEN", "META_PAGE_ID", "META_LEADS_APPROVED"),
+        "facebook": ("META_ACCESS_TOKEN", "META_PAGE_ID", "META_APP_SECRET", "META_WEBHOOK_VERIFY_TOKEN", "META_LEADS_APPROVED"),
+        "instagram": ("META_ACCESS_TOKEN", "META_PAGE_ID", "META_APP_SECRET", "META_WEBHOOK_VERIFY_TOKEN", "META_LEADS_APPROVED"),
         "tiktok": ("TIKTOK_ACCESS_TOKEN", "TIKTOK_ADVERTISER_ID", "TIKTOK_LEADS_APPROVED"),
         "linkedin": ("LINKEDIN_ACCESS_TOKEN", "LINKEDIN_AD_ACCOUNT_ID", "LINKEDIN_LEAD_SYNC_APPROVED"),
     }
@@ -372,6 +372,6 @@ def integration_readiness(environ: Mapping[str, str] | None = None) -> dict[str,
         result[provider] = {
             "configured": not missing,
             "missing": missing,
-            "status": "ready" if not missing else "awaiting_credentials_or_platform_approval",
+            "status": "configured_unverified" if not missing else "awaiting_credentials_or_platform_approval",
         }
     return result
